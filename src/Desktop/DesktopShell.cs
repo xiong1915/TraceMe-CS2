@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Net.Http;
@@ -72,9 +73,7 @@ public sealed class DesktopMainForm : Form
 
         Text = "TraceMe — CS2 完美平台网络监测";
         Icon = _appIcon;
-        StartPosition = FormStartPosition.CenterScreen;
-        Size = new Size(1280, 820);
-        MinimumSize = new Size(960, 640);
+        RestoreWindow();
         BackColor = IsDarkMode() ? Color.FromArgb(17, 17, 19) : Color.FromArgb(245, 245, 247);
 
         _web = new WebView2
@@ -102,7 +101,7 @@ public sealed class DesktopMainForm : Form
         _trayMenu.Items.Add("在浏览器中打开", null, (_, _) => OpenInBrowser(_baseUrl + "/#/cs2"));
         _trayMenu.Items.Add("打开数据目录", null, (_, _) => OpenDataDir());
         _trayMenu.Items.Add(new ToolStripSeparator());
-        _trayMenu.Items.Add("完全退出 TraceMe", null, (_, _) => _onQuit());
+        _trayMenu.Items.Add("完全退出 TraceMe", null, (_, _) => QuitFromTray());
 
         _tray = new NotifyIcon
         {
@@ -125,7 +124,13 @@ public sealed class DesktopMainForm : Form
         _trayMenu.Items.Insert(3, hotkey);
 
         VisibleChanged += (_, _) => UpdateWebActivity();
-        Resize += (_, _) => UpdateWebActivity();
+        Resize += (_, _) =>
+        {
+            if (WindowState != FormWindowState.Minimized)
+                _maximized = WindowState == FormWindowState.Maximized;
+            UpdateWebActivity();
+        };
+        ResizeEnd += (_, _) => SaveWindow();
         Load += async (_, _) =>
         {
             ApplyDarkTitleBar();
@@ -133,10 +138,75 @@ public sealed class DesktopMainForm : Form
         };
     }
 
+    sealed record WindowLayout(string ScreenName, int X, int Y, int Width, int Height,
+        int Dpi, bool Maximized, double Zoom);
+
+    string LayoutPath => Path.Combine(_getDataDir(), "desktop-window.json");
+    bool _maximized, _quitting;
+    double _zoom = 1;
+
+    void RestoreWindow()
+    {
+        WindowLayout? saved = null;
+        try
+        {
+            if (File.Exists(LayoutPath))
+                saved = JsonSerializer.Deserialize<WindowLayout>(File.ReadAllText(LayoutPath));
+        }
+        catch (Exception ex) { Debug.WriteLine(ex); }
+
+        if (saved is not { Width: > 0, Height: > 0, Dpi: >= 48 and <= 960 }) saved = null;
+        var screen = Screen.AllScreens.FirstOrDefault(s => s.DeviceName == saved?.ScreenName);
+        var work = (screen ?? Screen.PrimaryScreen ?? Screen.FromPoint(Point.Empty)).WorkingArea;
+        StartPosition = FormStartPosition.Manual;
+        Location = work.Location;
+        // Create the handle on the chosen display before reading its per-monitor DPI.
+        _ = Handle;
+        double scale = (double)DeviceDpi / (saved?.Dpi ?? 96);
+        int Pixels(int value) => (int)Math.Round(value * scale);
+        MinimumSize = new Size(Math.Min(960, work.Width), Math.Min(640, work.Height));
+        int w = Math.Clamp(Pixels(saved?.Width ?? 1280), MinimumSize.Width, work.Width);
+        int h = Math.Clamp(Pixels(saved?.Height ?? 820), MinimumSize.Height, work.Height);
+        int x = screen == null ? (work.Width - w) / 2 : Pixels(saved!.X);
+        int y = screen == null ? (work.Height - h) / 2 : Pixels(saved!.Y);
+        Bounds = new Rectangle(work.X + Math.Clamp(x, 0, work.Width - w),
+            work.Y + Math.Clamp(y, 0, work.Height - h), w, h);
+        if (saved is { Zoom: >= 0.25 and <= 5 }) _zoom = saved.Zoom;
+        _maximized = saved?.Maximized == true;
+        if (_maximized) WindowState = FormWindowState.Maximized;
+    }
+
+    void SaveWindow()
+    {
+        try
+        {
+            var bounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+            if (bounds.Width <= 0 || bounds.Height <= 0) return;
+            var screen = Screen.FromRectangle(bounds);
+            var work = screen.WorkingArea;
+            var layout = new WindowLayout(screen.DeviceName, bounds.X - work.X, bounds.Y - work.Y,
+                bounds.Width, bounds.Height, DeviceDpi, _maximized, _zoom);
+            var path = LayoutPath;
+            File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(layout));
+            File.Move(path + ".tmp", path, true);
+        }
+        catch (Exception ex) { Debug.WriteLine(ex); }
+    }
+
+    void QuitFromTray()
+    {
+        if (_quitting) return;
+        _quitting = true;
+        _tray.Visible = false;
+        Hide();
+        // Host shutdown invokes synchronous cancellation callbacks, including probe cleanup.
+        _ = Task.Run(_onQuit);
+    }
+
     // Only suspend the embedded page. ETW, GSI and storage run in the host.
     async void UpdateWebActivity()
     {
-        if (Disposing || IsDisposed || _web.IsDisposed) return;
+        if (_quitting || Disposing || IsDisposed || _web.IsDisposed) return;
         try
         {
             if (_web.CoreWebView2 is not { } core) return;
@@ -197,6 +267,8 @@ public sealed class DesktopMainForm : Form
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.AreDefaultContextMenusEnabled = true;
             core.Settings.IsZoomControlEnabled = true;
+            _web.ZoomFactor = _zoom;
+            _web.ZoomFactorChanged += (_, _) => _zoom = _web.ZoomFactor;
             core.Settings.AreDevToolsEnabled = false;
 
             // 外链与 _blank 报告页面交由系统默认浏览器打开，避免丢失主窗口
@@ -260,8 +332,9 @@ public sealed class DesktopMainForm : Form
     {
         if (IsDisposed) return;
         if (InvokeRequired) { try { BeginInvoke(ShowAndActivate); } catch { } return; }
+        if (_quitting) return;
         Show();
-        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        if (WindowState == FormWindowState.Minimized) WindowState = _maximized ? FormWindowState.Maximized : FormWindowState.Normal;
         Activate();
         BringToFront();
     }
@@ -291,6 +364,7 @@ public sealed class DesktopMainForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        SaveWindow();
         if (!_allowClose && e.CloseReason == CloseReason.UserClosing)
         {
             e.Cancel = true;
