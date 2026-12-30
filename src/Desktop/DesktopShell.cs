@@ -260,29 +260,53 @@ public sealed class DesktopMainForm : Form
 
     static Icon CreateAppIcon()
     {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
+            {
+                var extracted = Icon.ExtractAssociatedIcon(exe);
+                if (extracted != null) return extracted;
+            }
+        }
+        catch { }
+
+        // 回退绘制：与 Assets\app.ico 视觉保持一致（深空蓝玻璃圆角 + 脉冲 + 翠绿在线点）
         using var bmp = new Bitmap(64, 64);
         using var g = Graphics.FromImage(bmp);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(Color.Transparent);
 
-        using var bgPath = RoundedRect(new Rectangle(2, 2, 60, 60), 14);
-        using var bgBrush = new SolidBrush(Color.FromArgb(37, 99, 235));
+        using var bgPath = RoundedRect(new Rectangle(3, 3, 58, 58), 14);
+        using var bgBrush = new LinearGradientBrush(
+            new Point(0, 3), new Point(0, 61),
+            Color.FromArgb(32, 62, 104), Color.FromArgb(8, 17, 32));
         g.FillPath(bgBrush, bgPath);
 
-        using var pen = new Pen(Color.White, 6f)
+        var pts = new[]
         {
-            StartCap = LineCap.Round,
-            EndCap = LineCap.Round,
-            LineJoin = LineJoin.Round
+            new PointF(11, 36),
+            new PointF(20, 36),
+            new PointF(25, 29),
+            new PointF(31, 44),
+            new PointF(39, 22),
+            new PointF(45, 36),
+            new PointF(53, 36)
         };
-        g.DrawLines(pen, new[]
-        {
-            new PointF(10, 42),
-            new PointF(22, 26),
-            new PointF(32, 36),
-            new PointF(42, 18),
-            new PointF(54, 32)
-        });
+        using var glowPen = new Pen(Color.FromArgb(95, 10, 132, 255), 5.5f)
+        { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        using var mainPen = new Pen(Color.White, 2.8f)
+        { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        g.DrawLines(glowPen, pts);
+        g.DrawLines(mainPen, pts);
+
+        using var dotHalo = new SolidBrush(Color.FromArgb(95, 48, 209, 88));
+        using var dotBrush = new SolidBrush(Color.FromArgb(48, 209, 88));
+        g.FillEllipse(dotHalo, 33.5f, 16.5f, 11f, 11f);
+        g.FillEllipse(dotBrush, 36f, 19f, 6f, 6f);
+
+        using var borderPen = new Pen(Color.FromArgb(62, 255, 255, 255), 1f);
+        g.DrawPath(borderPen, bgPath);
 
         var hIcon = bmp.GetHicon();
         try { return (Icon)Icon.FromHandle(hIcon).Clone(); }

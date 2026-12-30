@@ -28,6 +28,7 @@ OutputBaseFilename=TraceMe-Setup-{#AppVersion}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\src\Assets\app.ico
 UninstallDisplayName=TraceMe (CS2 网络监测增强版)
 UninstallDisplayIcon={app}\TraceMe.exe
 
