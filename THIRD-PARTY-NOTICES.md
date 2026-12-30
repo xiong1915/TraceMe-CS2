@@ -9,6 +9,7 @@ package pages for the authoritative text and for transitive dependencies.
 | MailKit / MimeKit | MIT |
 | Microsoft.Data.Sqlite, SQLitePCLRaw (SQLite is public domain) | MIT |
 | Microsoft.Diagnostics.Tracing.TraceEvent | MIT |
+| SkiaSharp (PDF / vector rendering for Chinese reports) | MIT |
 | System.Drawing.Common | MIT |
 | .NET runtime (bundled in the self-contained installer) | MIT |
 

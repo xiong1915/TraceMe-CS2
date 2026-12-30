@@ -59,6 +59,15 @@ public static class Endpoints
                 await next(); return;
             }
 
+            if (path == "/api/cs2/gsi")
+            {
+                // CS2 Game State Integration only posts from localhost without browser custom headers.
+                var rip = ctx.Connection.RemoteIpAddress;
+                if (rip != null && !System.Net.IPAddress.IsLoopback(rip.IsIPv4MappedToIPv6 ? rip.MapToIPv4() : rip))
+                { ctx.Response.StatusCode = 403; return; }
+                await next(); return;
+            }
+
             bool unsafeMethod = !HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method);
             if (unsafeMethod)
             {

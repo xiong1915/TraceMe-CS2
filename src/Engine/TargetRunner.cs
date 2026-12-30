@@ -168,6 +168,19 @@ public sealed class TargetRunner
         return HopsList().LastOrDefault(h => h.Recv > 0);
     }
 
+    /// <summary>
+    /// Probe reachability status of the destination: "ok" | "icmp_restricted" | "no_response" | "unknown".
+    /// A silent destination behind responding intermediate hops is classified as ICMP-restricted rather than 100% game loss.
+    /// </summary>
+    public string DestinationProbeStatus()
+    {
+        var all = HopsList();
+        if (Round == 0 || all.Count == 0) return "unknown";
+        if (DestHop is int d && GetHop(d) is { Recv: > 0 }) return "ok";
+        if (all.Any(h => h.Recv > 0)) return "icmp_restricted";
+        return "no_response";
+    }
+
     // ------------------------------------------------------------------ loop
 
     async Task Loop(CancellationToken ct)
@@ -392,7 +405,7 @@ public sealed class TargetRunner
             id = Id, host = cfg.Host, name = cfg.Name, displayName = cfg.DisplayName, group = cfg.Group, method = cfg.Method,
             agent = cfg.AgentUrl != null, address = _dest?.ToString(), source = _source?.ToString(),
             status = Status, error = _error, warning = Warning(), round = Round, paused = cfg.Paused,
-            destHop = DestHop, sessionStart = SessionStart.ToUnixTimeMilliseconds(), mos = Mos(),
+            destHop = DestHop, probeStatus = DestinationProbeStatus(), sessionStart = SessionStart.ToUnixTimeMilliseconds(), mos = Mos(),
             config = MaskedConfig(), alerts = _hub.Alerts.ActiveFor(Id),
             hops = hops.Select(h => HopSnapshot(h, tail, gs, cfg)).ToArray()
         };
@@ -410,7 +423,7 @@ public sealed class TargetRunner
             id = Id, host = cfg.Host, name = cfg.Name, displayName = cfg.DisplayName, group = cfg.Group, method = cfg.Method,
             appKey = cfg.AppKey, auto = cfg.Auto,
             agent = cfg.AgentUrl != null, address = _dest?.ToString(), status = Status, error = _error, warning = Warning(),
-            round = Round, destHop = DestHop, hopCount = VisibleHops().Count, mos = Mos(), intervalMs = cfg.IntervalMs,
+            round = Round, destHop = DestHop, probeStatus = DestinationProbeStatus(), hopCount = VisibleHops().Count, mos = Mos(), intervalMs = cfg.IntervalMs,
             avg = N(s?.Avg), last = N(s?.Last), min = N(s?.Min), max = N(s?.Max), jitter = N(s?.Jitter),
             lossPct = s == null ? (double?)null : Math.Round(s.LossPct, 2), destAddress = addr,
             alerts = _hub.Alerts.ActiveFor(Id),

@@ -40,8 +40,15 @@ public static class NetClass
 public sealed class Flow
 {
     const int Slots = 60;
+    const int IatWindow = 128;
     readonly object _g = new();
     readonly long[] _stamp = new long[Slots], _bIn = new long[Slots], _bOut = new long[Slots], _pIn = new long[Slots], _pOut = new long[Slots];
+    // Inbound inter-arrival time (IAT) ring buffer for UDP jitter/gap detection (never treated as game packet loss!)
+    readonly double[] _iatIn = new double[IatWindow];
+    int _iatHead, _iatCount;
+    long _lastInMs;
+    double _iatEmaMs, _iatJitterEmaMs;
+    int _iatAnomaliesTotal;
 
     public Flow(int pid, string app, byte proto, string remote, int rport, long now)
     {
@@ -67,8 +74,59 @@ public sealed class Flow
             TableOnly = false; LocalPort = localPort; Last = nowMs;
             long sec = nowMs / 1000; int i = (int)(sec % Slots);
             if (_stamp[i] != sec) { _stamp[i] = sec; _bIn[i] = _bOut[i] = _pIn[i] = _pOut[i] = 0; }
-            if (inbound) { _bIn[i] += bytes; _pIn[i]++; BytesIn += bytes; PktIn++; }
+            if (inbound)
+            {
+                if (_lastInMs > 0 && nowMs >= _lastInMs)
+                {
+                    double gap = nowMs - _lastInMs;
+                    if (gap <= 10_000) // ignore idle gaps longer than 10s so menu pauses don't skew active IAT
+                    {
+                        _iatIn[_iatHead] = gap;
+                        _iatHead = (_iatHead + 1) % IatWindow;
+                        if (_iatCount < IatWindow) _iatCount++;
+                        if (_iatCount == 1) _iatEmaMs = gap;
+                        else
+                        {
+                            double diff = Math.Abs(gap - _iatEmaMs);
+                            _iatJitterEmaMs += (diff - _iatJitterEmaMs) / 16.0;
+                            if (gap > Math.Max(80.0, _iatEmaMs * 3.5)) _iatAnomaliesTotal++;
+                            _iatEmaMs += (gap - _iatEmaMs) / 16.0;
+                        }
+                    }
+                }
+                _lastInMs = nowMs;
+                _bIn[i] += bytes; _pIn[i]++; BytesIn += bytes; PktIn++;
+            }
             else { _bOut[i] += bytes; _pOut[i]++; BytesOut += bytes; PktOut++; }
+        }
+    }
+
+    public readonly record struct IatStats(double? MeanMs, double? JitterMs, double? MaxGapMs, int AnomalyCount, int Samples);
+
+    /// <summary>Inbound UDP packet inter-arrival time statistics (distinct from packet loss).</summary>
+    public IatStats GetIatStats(double anomalyGapMs = 80.0)
+    {
+        lock (_g)
+        {
+            if (_iatCount < 2) return new IatStats(null, null, null, _iatAnomaliesTotal, _iatCount);
+            double sum = 0, max = 0;
+            for (int k = 0; k < _iatCount; k++)
+            {
+                double v = _iatIn[k];
+                sum += v;
+                if (v > max) max = v;
+            }
+            double mean = sum / _iatCount;
+            double var = 0;
+            int localAnom = 0;
+            for (int k = 0; k < _iatCount; k++)
+            {
+                double d = _iatIn[k] - mean;
+                var += d * d;
+                if (_iatIn[k] > Math.Max(anomalyGapMs, mean * 3.5)) localAnom++;
+            }
+            double sd = Math.Sqrt(var / _iatCount);
+            return new IatStats(Math.Round(mean, 2), Math.Round(Math.Max(_iatJitterEmaMs, sd), 2), Math.Round(max, 2), localAnom, _iatCount);
         }
     }
 

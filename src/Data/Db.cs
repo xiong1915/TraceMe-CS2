@@ -61,6 +61,74 @@ public sealed class Db : IDisposable
             CREATE TABLE IF NOT EXISTS app_sessions(id TEXT PRIMARY KEY, app TEXT NOT NULL, started INTEGER NOT NULL, ended INTEGER, json TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS app_sessions_app ON app_sessions(app, started);
             """);
+        MigrateCs2Schema(c);
+    }
+
+    static void MigrateCs2Schema(SqliteConnection c)
+    {
+        Exec(c, """
+            CREATE TABLE IF NOT EXISTS schema_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS cs2_matches(
+                id TEXT PRIMARY KEY,
+                started INTEGER NOT NULL,
+                ended INTEGER,
+                status TEXT NOT NULL,
+                map TEXT,
+                mode TEXT,
+                score_ct INTEGER,
+                score_t INTEGER,
+                result TEXT,
+                server_ip TEXT,
+                server_port INTEGER,
+                endpoint_type TEXT,
+                isp TEXT,
+                asn TEXT,
+                severity TEXT NOT NULL,
+                json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS cs2_matches_started ON cs2_matches(started DESC);
+            CREATE INDEX IF NOT EXISTS cs2_matches_map ON cs2_matches(map);
+            CREATE INDEX IF NOT EXISTS cs2_matches_server ON cs2_matches(server_ip);
+            CREATE INDEX IF NOT EXISTS cs2_matches_asn ON cs2_matches(asn);
+            CREATE TABLE IF NOT EXISTS cs2_match_samples(
+                match_id TEXT NOT NULL,
+                t INTEGER NOT NULL,
+                json TEXT NOT NULL,
+                PRIMARY KEY(match_id, t)
+            ) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS cs2_samples_t ON cs2_match_samples(t);
+            CREATE TABLE IF NOT EXISTS cs2_match_routes(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                match_id TEXT NOT NULL,
+                t INTEGER NOT NULL,
+                server_ip TEXT,
+                reason TEXT,
+                json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS cs2_routes_match ON cs2_match_routes(match_id, t);
+            CREATE TABLE IF NOT EXISTS cs2_anomalies(
+                id TEXT PRIMARY KEY,
+                match_id TEXT,
+                started INTEGER NOT NULL,
+                ended INTEGER,
+                type TEXT NOT NULL,
+                severity TEXT NOT NULL,
+                is_manual INTEGER NOT NULL,
+                server_ip TEXT,
+                json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS cs2_anomalies_match ON cs2_anomalies(match_id, started DESC);
+            CREATE INDEX IF NOT EXISTS cs2_anomalies_started ON cs2_anomalies(started DESC);
+            INSERT OR REPLACE INTO schema_meta(key, value) VALUES('schema_version', '2');
+            """);
+    }
+
+    public string GetSchemaVersion()
+    {
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT value FROM schema_meta WHERE key='schema_version'";
+        return cmd.ExecuteScalar() as string ?? "1";
     }
 
     static void Exec(SqliteConnection c, string sql, Action<SqliteCommand>? bind = null)
@@ -569,6 +637,295 @@ public sealed class Db : IDisposable
         using (var cmd = c.CreateCommand()) { cmd.CommandText = "DELETE FROM samples WHERE t<$c"; cmd.Parameters.AddWithValue("$c", cut); n = cmd.ExecuteNonQuery(); }
         Exec(c, "DELETE FROM events WHERE t<$c", p => p.Parameters.AddWithValue("$c", DateTimeOffset.UtcNow.AddDays(-retentionDays * 4.0).ToUnixTimeMilliseconds()));
         return n;
+    }
+
+    // ---------------------------------------------------------------- CS2 增量持久化
+
+    public void SaveCs2Match(TraceMe.Cs2.Cs2MatchRecord m)
+    {
+        using var c = Open();
+        Exec(c, """
+            INSERT OR REPLACE INTO cs2_matches(
+                id, started, ended, status, map, mode, score_ct, score_t, result,
+                server_ip, server_port, endpoint_type, isp, asn, severity, json
+            ) VALUES($id,$st,$en,$stat,$map,$mode,$sct,$stt,$res,$sip,$sport,$et,$isp,$asn,$sev,$j)
+            """, p =>
+        {
+            p.Parameters.AddWithValue("$id", m.Id);
+            p.Parameters.AddWithValue("$st", m.Started);
+            p.Parameters.AddWithValue("$en", Db_(m.Ended));
+            p.Parameters.AddWithValue("$stat", m.Status);
+            p.Parameters.AddWithValue("$map", Db_(m.Map));
+            p.Parameters.AddWithValue("$mode", Db_(m.Mode));
+            p.Parameters.AddWithValue("$sct", Db_(m.ScoreCt));
+            p.Parameters.AddWithValue("$stt", Db_(m.ScoreT));
+            p.Parameters.AddWithValue("$res", m.Result);
+            p.Parameters.AddWithValue("$sip", Db_(m.ServerIp));
+            p.Parameters.AddWithValue("$sport", Db_(m.ServerPort));
+            p.Parameters.AddWithValue("$et", m.EndpointType.ToString());
+            p.Parameters.AddWithValue("$isp", Db_(m.Isp));
+            p.Parameters.AddWithValue("$asn", Db_(m.Asn));
+            p.Parameters.AddWithValue("$sev", m.Severity);
+            p.Parameters.AddWithValue("$j", JsonSerializer.Serialize(m));
+        });
+    }
+
+    public TraceMe.Cs2.Cs2MatchRecord? GetCs2Match(string id)
+    {
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT json FROM cs2_matches WHERE id=$id";
+        cmd.Parameters.AddWithValue("$id", id);
+        return cmd.ExecuteScalar() is string j ? JsonSerializer.Deserialize<TraceMe.Cs2.Cs2MatchRecord>(j) : null;
+    }
+
+    public List<TraceMe.Cs2.Cs2MatchRecord> QueryCs2Matches(
+        long? fromMs = null,
+        long? toMs = null,
+        string? map = null,
+        string? serverIp = null,
+        string? isp = null,
+        string? asn = null,
+        string? severity = null,
+        string? q = null,
+        int limit = 200)
+    {
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = """
+            SELECT json FROM cs2_matches
+            WHERE ($from IS NULL OR started >= $from)
+              AND ($to IS NULL OR started <= $to)
+              AND ($map IS NULL OR LOWER(COALESCE(map,'')) LIKE '%' || LOWER($map) || '%')
+              AND ($ip IS NULL OR COALESCE(server_ip,'') LIKE '%' || $ip || '%')
+              AND ($isp IS NULL OR LOWER(COALESCE(isp,'')) LIKE '%' || LOWER($isp) || '%')
+              AND ($asn IS NULL OR LOWER(COALESCE(asn,'')) LIKE '%' || LOWER($asn) || '%')
+              AND ($sev IS NULL OR severity = $sev)
+              AND ($q IS NULL OR LOWER(json) LIKE '%' || LOWER($q) || '%')
+            ORDER BY started DESC LIMIT $lim
+            """;
+        cmd.Parameters.AddWithValue("$from", Db_(fromMs));
+        cmd.Parameters.AddWithValue("$to", Db_(toMs));
+        cmd.Parameters.AddWithValue("$map", Db_(string.IsNullOrWhiteSpace(map) ? null : map));
+        cmd.Parameters.AddWithValue("$ip", Db_(string.IsNullOrWhiteSpace(serverIp) ? null : serverIp));
+        cmd.Parameters.AddWithValue("$isp", Db_(string.IsNullOrWhiteSpace(isp) ? null : isp));
+        cmd.Parameters.AddWithValue("$asn", Db_(string.IsNullOrWhiteSpace(asn) ? null : asn));
+        cmd.Parameters.AddWithValue("$sev", Db_(string.IsNullOrWhiteSpace(severity) ? null : severity));
+        cmd.Parameters.AddWithValue("$q", Db_(string.IsNullOrWhiteSpace(q) ? null : q));
+        cmd.Parameters.AddWithValue("$lim", Math.Clamp(limit, 1, 1000));
+        var list = new List<TraceMe.Cs2.Cs2MatchRecord>();
+        using var rd = cmd.ExecuteReader();
+        while (rd.Read())
+        {
+            try { var m = JsonSerializer.Deserialize<TraceMe.Cs2.Cs2MatchRecord>(rd.GetString(0)); if (m != null) list.Add(m); }
+            catch (JsonException) { }
+        }
+        return list;
+    }
+
+    public int RecoverUnclosedCs2Matches()
+    {
+        using var c = Open();
+        var list = new List<TraceMe.Cs2.Cs2MatchRecord>();
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "SELECT json FROM cs2_matches WHERE ended IS NULL AND status='active'";
+            using var rd = cmd.ExecuteReader();
+            while (rd.Read())
+            {
+                try { var m = JsonSerializer.Deserialize<TraceMe.Cs2.Cs2MatchRecord>(rd.GetString(0)); if (m != null) list.Add(m); }
+                catch (JsonException) { }
+            }
+        }
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        foreach (var m in list)
+        {
+            var lastSample = GetCs2MatchSamples(m.Id, 1, desc: true).FirstOrDefault();
+            m.Ended = lastSample?.T ?? m.Transitions.LastOrDefault()?.T ?? m.Started;
+            if (m.Ended < m.Started) m.Ended = m.Started;
+            m.Status = "recovered";
+            m.Result = m.Result == "unknown" ? "left" : m.Result;
+            m.Transitions.Add(new TraceMe.Cs2.Cs2MatchTransition
+            {
+                T = now, From = "active", To = "recovered", Reason = "软件重启后自动收尾未闭合对局（异常中断自动恢复）",
+                ServerIp = m.ServerIp, ServerPort = m.ServerPort
+            });
+            SaveCs2Match(m);
+        }
+        return list.Count;
+    }
+
+    public bool DeleteCs2Match(string id)
+    {
+        using var c = Open();
+        Exec(c, "DELETE FROM cs2_match_samples WHERE match_id=$id", p => p.Parameters.AddWithValue("$id", id));
+        Exec(c, "DELETE FROM cs2_match_routes WHERE match_id=$id", p => p.Parameters.AddWithValue("$id", id));
+        Exec(c, "DELETE FROM cs2_anomalies WHERE match_id=$id", p => p.Parameters.AddWithValue("$id", id));
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "DELETE FROM cs2_matches WHERE id=$id";
+        cmd.Parameters.AddWithValue("$id", id);
+        return cmd.ExecuteNonQuery() > 0;
+    }
+
+    public void SaveCs2Sample(string matchId, TraceMe.Cs2.Cs2TelemetrySample s)
+    {
+        using var c = Open();
+        Exec(c, "INSERT OR REPLACE INTO cs2_match_samples(match_id,t,json) VALUES($m,$t,$j)", p =>
+        {
+            p.Parameters.AddWithValue("$m", matchId);
+            p.Parameters.AddWithValue("$t", s.T);
+            p.Parameters.AddWithValue("$j", JsonSerializer.Serialize(s));
+        });
+    }
+
+    public List<TraceMe.Cs2.Cs2TelemetrySample> GetCs2MatchSamples(string matchId, int limit = 7200, bool desc = false)
+    {
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = $"SELECT json FROM cs2_match_samples WHERE match_id=$m ORDER BY t {(desc ? "DESC" : "ASC")} LIMIT $lim";
+        cmd.Parameters.AddWithValue("$m", matchId);
+        cmd.Parameters.AddWithValue("$lim", Math.Clamp(limit, 1, 20000));
+        var list = new List<TraceMe.Cs2.Cs2TelemetrySample>();
+        using var rd = cmd.ExecuteReader();
+        while (rd.Read())
+        {
+            try { var s = JsonSerializer.Deserialize<TraceMe.Cs2.Cs2TelemetrySample>(rd.GetString(0)); if (s != null) list.Add(s); }
+            catch (JsonException) { }
+        }
+        return list;
+    }
+
+    public void SaveCs2RouteSnapshot(TraceMe.Cs2.Cs2RouteSnapshot r)
+    {
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "INSERT INTO cs2_match_routes(match_id,t,server_ip,reason,json) VALUES($m,$t,$ip,$re,$j); SELECT last_insert_rowid();";
+        cmd.Parameters.AddWithValue("$m", r.MatchId ?? "");
+        cmd.Parameters.AddWithValue("$t", r.T);
+        cmd.Parameters.AddWithValue("$ip", Db_(r.ServerIp));
+        cmd.Parameters.AddWithValue("$re", r.Reason);
+        cmd.Parameters.AddWithValue("$j", JsonSerializer.Serialize(r.Hops));
+        r.Id = Convert.ToInt64(cmd.ExecuteScalar());
+    }
+
+    public List<TraceMe.Cs2.Cs2RouteSnapshot> GetCs2MatchRoutes(string matchId)
+    {
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT id,match_id,t,server_ip,reason,json FROM cs2_match_routes WHERE match_id=$m ORDER BY t ASC";
+        cmd.Parameters.AddWithValue("$m", matchId);
+        var list = new List<TraceMe.Cs2.Cs2RouteSnapshot>();
+        using var rd = cmd.ExecuteReader();
+        while (rd.Read())
+        {
+            var hops = JsonSerializer.Deserialize<List<TraceMe.Cs2.Cs2RouteHopSnapshot>>(rd.GetString(5)) ?? new();
+            list.Add(new TraceMe.Cs2.Cs2RouteSnapshot
+            {
+                Id = rd.GetInt64(0),
+                MatchId = rd.GetString(1),
+                T = rd.GetInt64(2),
+                ServerIp = rd.IsDBNull(3) ? null : rd.GetString(3),
+                Reason = rd.IsDBNull(4) ? "periodic" : rd.GetString(4),
+                Hops = hops
+            });
+        }
+        return list;
+    }
+
+    public void SaveCs2Anomaly(TraceMe.Cs2.Cs2AnomalyEvent a)
+    {
+        using var c = Open();
+        Exec(c, """
+            INSERT OR REPLACE INTO cs2_anomalies(id,match_id,started,ended,type,severity,is_manual,server_ip,json)
+            VALUES($id,$m,$st,$en,$ty,$sev,$man,$ip,$j)
+            """, p =>
+        {
+            p.Parameters.AddWithValue("$id", a.Id);
+            p.Parameters.AddWithValue("$m", Db_(a.MatchId));
+            p.Parameters.AddWithValue("$st", a.Started);
+            p.Parameters.AddWithValue("$en", Db_(a.Ended));
+            p.Parameters.AddWithValue("$ty", a.Type);
+            p.Parameters.AddWithValue("$sev", a.Severity);
+            p.Parameters.AddWithValue("$man", a.IsManual ? 1 : 0);
+            p.Parameters.AddWithValue("$ip", Db_(a.ServerIp));
+            p.Parameters.AddWithValue("$j", JsonSerializer.Serialize(a));
+        });
+    }
+
+    public TraceMe.Cs2.Cs2AnomalyEvent? GetCs2Anomaly(string id)
+    {
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT json FROM cs2_anomalies WHERE id=$id";
+        cmd.Parameters.AddWithValue("$id", id);
+        return cmd.ExecuteScalar() is string j ? JsonSerializer.Deserialize<TraceMe.Cs2.Cs2AnomalyEvent>(j) : null;
+    }
+
+    public List<TraceMe.Cs2.Cs2AnomalyEvent> QueryCs2Anomalies(
+        string? matchId = null,
+        string? type = null,
+        string? severity = null,
+        bool? manualOnly = null,
+        string? serverIp = null,
+        int limit = 200)
+    {
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = """
+            SELECT json FROM cs2_anomalies
+            WHERE ($m IS NULL OR match_id=$m)
+              AND ($ty IS NULL OR type=$ty)
+              AND ($sev IS NULL OR severity=$sev)
+              AND ($man IS NULL OR is_manual=$man)
+              AND ($ip IS NULL OR COALESCE(server_ip,'') LIKE '%' || $ip || '%')
+            ORDER BY started DESC LIMIT $lim
+            """;
+        cmd.Parameters.AddWithValue("$m", Db_(string.IsNullOrWhiteSpace(matchId) ? null : matchId));
+        cmd.Parameters.AddWithValue("$ty", Db_(string.IsNullOrWhiteSpace(type) ? null : type));
+        cmd.Parameters.AddWithValue("$sev", Db_(string.IsNullOrWhiteSpace(severity) ? null : severity));
+        cmd.Parameters.AddWithValue("$man", manualOnly == null ? DBNull.Value : (manualOnly.Value ? 1 : 0));
+        cmd.Parameters.AddWithValue("$ip", Db_(string.IsNullOrWhiteSpace(serverIp) ? null : serverIp));
+        cmd.Parameters.AddWithValue("$lim", Math.Clamp(limit, 1, 1000));
+        var list = new List<TraceMe.Cs2.Cs2AnomalyEvent>();
+        using var rd = cmd.ExecuteReader();
+        while (rd.Read())
+        {
+            try { var a = JsonSerializer.Deserialize<TraceMe.Cs2.Cs2AnomalyEvent>(rd.GetString(0)); if (a != null) list.Add(a); }
+            catch (JsonException) { }
+        }
+        return list;
+    }
+
+    public bool DeleteCs2Anomaly(string id)
+    {
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "DELETE FROM cs2_anomalies WHERE id=$id";
+        cmd.Parameters.AddWithValue("$id", id);
+        return cmd.ExecuteNonQuery() > 0;
+    }
+
+    public int PurgeCs2ByDays(int retentionDays)
+    {
+        long cut = DateTimeOffset.UtcNow.AddDays(-retentionDays).ToUnixTimeMilliseconds();
+        using var c = Open();
+        var ids = new List<string>();
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "SELECT id FROM cs2_matches WHERE started < $c AND status != 'active'";
+            cmd.Parameters.AddWithValue("$c", cut);
+            using var rd = cmd.ExecuteReader();
+            while (rd.Read()) ids.Add(rd.GetString(0));
+        }
+        foreach (var id in ids) DeleteCs2Match(id);
+        Exec(c, "DELETE FROM cs2_anomalies WHERE started < $c AND match_id IS NULL", p => p.Parameters.AddWithValue("$c", cut));
+        return ids.Count;
+    }
+
+    public void Vacuum()
+    {
+        using var c = Open();
+        Exec(c, "VACUUM;");
     }
 
     public void Dispose()

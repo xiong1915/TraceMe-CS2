@@ -17,9 +17,70 @@ namespace TraceMe.Services;
 
 public static class AppPaths
 {
-    public static string DataDir => Environment.GetEnvironmentVariable("TRACEME_DATA")
-        ?? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TraceMe");
+    static string? _cachedDataDir;
+    public static string ConfigFilePath => System.IO.Path.Combine(AppContext.BaseDirectory, "data-path.json");
+    public static string PortableMarkerPath => System.IO.Path.Combine(AppContext.BaseDirectory, "portable-mode");
+
+    public static string DataDir
+    {
+        get
+        {
+            var env = Environment.GetEnvironmentVariable("TRACEME_DATA");
+            if (!string.IsNullOrWhiteSpace(env)) return env;
+            if (_cachedDataDir != null) return _cachedDataDir;
+            return _cachedDataDir = ResolveDefaultDataDir();
+        }
+    }
+
+    public static void ResetCache() => _cachedDataDir = null;
+
+    static string ResolveDefaultDataDir()
+    {
+        // 1) Explicit user choice stored next to the executable
+        try
+        {
+            if (File.Exists(ConfigFilePath))
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(ConfigFilePath));
+                if (doc.RootElement.TryGetProperty("dataDir", out var prop) && prop.GetString() is { Length: > 0 } configured)
+                    return configured;
+            }
+        }
+        catch { }
+
+        // 2) Portable mode marker next to executable
+        if (File.Exists(PortableMarkerPath))
+            return System.IO.Path.Combine(AppContext.BaseDirectory, "data");
+
+        // 3) Backwards compatibility: keep existing legacy database if present
+        var legacy = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TraceMe");
+        if (File.Exists(System.IO.Path.Combine(legacy, "traceme.db")))
+            return legacy;
+
+        // 4) Default to D: drive when available
+        if (OperatingSystem.IsWindows() && Directory.Exists(@"D:\"))
+            return @"D:\TraceMe\data";
+
+        return legacy;
+    }
+
+    public static bool SaveDataDirConfig(string dir)
+    {
+        if (string.IsNullOrWhiteSpace(dir)) return false;
+        var full = System.IO.Path.GetFullPath(dir.Trim());
+        Directory.CreateDirectory(full);
+        var json = JsonSerializer.Serialize(new { dataDir = full });
+        var tmp = ConfigFilePath + ".tmp";
+        File.WriteAllText(tmp, json);
+        File.Move(tmp, ConfigFilePath, overwrite: true);
+        _cachedDataDir = full;
+        return true;
+    }
+
     public static string DbPath => System.IO.Path.Combine(DataDir, "traceme.db");
+    public static string EvidenceDir => System.IO.Path.Combine(DataDir, "evidence");
+    public static string ReportsDir => System.IO.Path.Combine(DataDir, "reports");
+    public static string PcapDir => System.IO.Path.Combine(DataDir, "pcap");
 }
 
 public static class Elevation
@@ -195,6 +256,102 @@ public sealed class DnsService
 }
 
 public sealed record AsnInfo(string? Asn, string? Prefix, string? Country, string? Registry, string? Name, bool Private);
+
+/// <summary>中文常见运营商 / ASN 映射与离线回退（重点覆盖国内三大运营商、云厂商及 Valve/SDR）。</summary>
+public static class ChinaIspMap
+{
+    static readonly Dictionary<string, (string isp, string region)> KnownAsns = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["AS4837"] = ("中国联通 169 骨干网", "中国"),
+        ["AS9929"] = ("中国联通 A 网 (CUII)", "中国"),
+        ["AS17621"] = ("中国联通上海", "中国·上海"),
+        ["AS17622"] = ("中国联通广州", "中国·广东"),
+        ["AS17623"] = ("中国联通深圳", "中国·广东"),
+        ["AS4134"] = ("中国电信 163 骨干网", "中国"),
+        ["AS4809"] = ("中国电信 CN2", "中国"),
+        ["AS4812"] = ("中国电信上海", "中国·上海"),
+        ["AS4816"] = ("中国电信广东", "中国·广东"),
+        ["AS9808"] = ("中国移动骨干网", "中国"),
+        ["AS56040"] = ("中国移动广东", "中国·广东"),
+        ["AS56041"] = ("中国移动浙江", "中国·浙江"),
+        ["AS56042"] = ("中国移动四川", "中国·四川"),
+        ["AS56046"] = ("中国移动江苏", "中国·江苏"),
+        ["AS24400"] = ("中国移动上海", "中国·上海"),
+        ["AS24445"] = ("中国移动河南", "中国·河南"),
+        ["AS7497"] = ("中国科技网 CSTNET", "中国"),
+        ["AS4538"] = ("教育网 CERNET", "中国"),
+        ["AS58461"] = ("中国电信江苏", "中国·江苏"),
+        ["AS58543"] = ("中国广电骨干网", "中国"),
+        ["AS7641"] = ("中国广电/有线", "中国"),
+        ["AS45102"] = ("阿里云 BGP", "中国"),
+        ["AS37963"] = ("阿里云杭州/国内", "中国"),
+        ["AS45090"] = ("腾讯云 BGP", "中国"),
+        ["AS132203"] = ("腾讯云全球", "中国/全球"),
+        ["AS55990"] = ("华为云", "中国"),
+        ["AS136907"] = ("华为云国际", "全球"),
+        ["AS32590"] = ("Valve Corporation (Steam / SDR)", "全球"),
+        ["AS13335"] = ("Cloudflare", "全球"),
+        ["AS15169"] = ("Google", "全球"),
+        ["AS8075"] = ("Microsoft Azure", "全球"),
+        ["AS16509"] = ("Amazon AWS", "全球"),
+    };
+
+    public static (string? isp, string? region) Lookup(string? asn, string? name, string? country)
+    {
+        if (!string.IsNullOrEmpty(asn) && KnownAsns.TryGetValue(asn, out var hit))
+            return (hit.isp, hit.region);
+        if (!string.IsNullOrEmpty(name))
+        {
+            var upper = name.ToUpperInvariant();
+            if (upper.Contains("VALVE")) return ("Valve Corporation (Steam / SDR)", country ?? "全球");
+            if (upper.Contains("CHINA169") || upper.Contains("CNCGROUP") || upper.Contains("UNICOM")) return ("中国联通", country == "CN" ? "中国" : country);
+            if (upper.Contains("CHINANET") || upper.Contains("CHINATELECOM")) return ("中国电信", country == "CN" ? "中国" : country);
+            if (upper.Contains("CMNET") || upper.Contains("CHINA MOBILE") || upper.Contains("CMCC")) return ("中国移动", country == "CN" ? "中国" : country);
+            if (upper.Contains("CBN") || upper.Contains("BROADCAST")) return ("中国广电", country == "CN" ? "中国" : country);
+            if (upper.Contains("ALIBABA") || upper.Contains("ALIYUN")) return ("阿里云", country == "CN" ? "中国" : country);
+            if (upper.Contains("TENCENT")) return ("腾讯云", country == "CN" ? "中国" : country);
+            if (upper.Contains("PERFECT WORLD") || upper.Contains("WANMEI")) return ("完美世界", country == "CN" ? "中国" : country);
+            return (name, country == "CN" ? "中国" : country);
+        }
+        return (null, country == "CN" ? "中国" : country);
+    }
+
+    public static string? RegionHint(string ip)
+    {
+        if (!IPAddress.TryParse(ip, out var a) || a.AddressFamily != AddressFamily.InterNetwork) return null;
+        var b = a.GetAddressBytes();
+        // Valve 常见 SDR/游戏段（用于离线/无 ASN 查询时辅助标注，仍需与日志/ASN 交叉确认）
+        if (IsInCidr(b, 162, 254, 192, 0, 22) || IsInCidr(b, 155, 133, 224, 0, 19) || IsInCidr(b, 146, 66, 152, 0, 21) ||
+            IsInCidr(b, 103, 10, 124, 0, 23) || IsInCidr(b, 103, 28, 54, 0, 23) || IsInCidr(b, 185, 25, 180, 0, 22) ||
+            IsInCidr(b, 192, 69, 96, 0, 22) || IsInCidr(b, 205, 196, 6, 0, 24) || IsInCidr(b, 208, 78, 164, 0, 22))
+            return "Valve SDR/游戏网络";
+        return null;
+    }
+
+    public static bool IsValveSdrRange(IPAddress ip)
+    {
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (ip.AddressFamily != AddressFamily.InterNetwork) return false;
+        var b = ip.GetAddressBytes();
+        return IsInCidr(b, 162, 254, 192, 0, 22)
+            || IsInCidr(b, 155, 133, 224, 0, 19)
+            || IsInCidr(b, 146, 66, 152, 0, 21)
+            || IsInCidr(b, 103, 10, 124, 0, 23)
+            || IsInCidr(b, 103, 28, 54, 0, 23)
+            || IsInCidr(b, 185, 25, 180, 0, 22)
+            || IsInCidr(b, 192, 69, 96, 0, 22)
+            || IsInCidr(b, 205, 196, 6, 0, 24)
+            || IsInCidr(b, 208, 78, 164, 0, 22);
+    }
+
+    static bool IsInCidr(byte[] addr, byte c0, byte c1, byte c2, byte c3, int prefix)
+    {
+        uint ipVal = ((uint)addr[0] << 24) | ((uint)addr[1] << 16) | ((uint)addr[2] << 8) | addr[3];
+        uint netVal = ((uint)c0 << 24) | ((uint)c1 << 16) | ((uint)c2 << 8) | c3;
+        uint mask = prefix == 0 ? 0 : uint.MaxValue << (32 - prefix);
+        return (ipVal & mask) == (netVal & mask);
+    }
+}
 
 /// <summary>AS owner lookup through Team Cymru's whois service (opt-in; sends hop IPs to a third party).</summary>
 public sealed class AsnService

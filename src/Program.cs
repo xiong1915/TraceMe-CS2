@@ -79,10 +79,12 @@ app.UseStaticFiles(new StaticFileOptions
 });
 app.MapApi(hub, token, life);
 app.MapAppApi(hub);
+app.MapCs2Api(hub, remote.Port);
 app.MapRemoteApi(remote, life);
 
 hub.Targets.LoadAll();
 hub.Apps.Start();
+hub.Cs2.Start(remote.Port, () => life.StopApplication());
 life.ApplicationStopping.Register(() => hub.Targets.StopAllAsync().Wait(TimeSpan.FromSeconds(5)));
 life.ApplicationStarted.Register(() =>
 {

@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using TraceMe.Alerts;
 using TraceMe.Apps;
+using TraceMe.Cs2;
 using TraceMe.Data;
 using TraceMe.Models;
 using TraceMe.Services;
@@ -141,6 +142,7 @@ public sealed class Hub : IDisposable
     public TargetManager Targets { get; }
     public DiagnosisService Diagnosis { get; }
     public AppMonitor Apps { get; }
+    public Cs2MonitorService Cs2 { get; }
     readonly Timer _purge;
 
     public Hub(string dbPath)
@@ -155,15 +157,22 @@ public sealed class Hub : IDisposable
         Targets = new TargetManager(this);
         Diagnosis = new DiagnosisService(this);
         Apps = new AppMonitor(this);
+        Cs2 = new Cs2MonitorService(this);
         _purge = new Timer(_ =>
         {
-            try { Db.Purge(Settings.Current.RetentionDays); } catch (Exception e) { Console.Error.WriteLine("[purge] " + e.Message); }
+            try
+            {
+                Db.Purge(Settings.Current.RetentionDays);
+                Db.PurgeCs2ByDays(Cs2.Config.RetentionDays);
+            }
+            catch (Exception e) { Console.Error.WriteLine("[purge] " + e.Message); }
         }, null, TimeSpan.FromMinutes(1), TimeSpan.FromHours(6));
     }
 
     public void Dispose()
     {
         _purge.Dispose();
+        Cs2.Dispose();
         Apps.Dispose();
         Pool.Dispose();
         Db.Dispose();
