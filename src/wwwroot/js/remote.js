@@ -25,7 +25,7 @@ export async function mountRemote(box) {
   }
 
   function draw() {
-    const intro = `<p class="mute" style="margin:0">在同一局域网（Wi-Fi）的手机或其他电脑上打开 TraceMe。通信为明文 HTTP 并使用访问令牌保护，请仅在可信网络启用。</p>`;
+    const intro = `<p class="mute" style="margin:0">通信为明文 HTTP 并使用访问令牌保护，请仅在可信网络启用。</p>`;
     if (!r.active) {
       if (!r.managed) { box.innerHTML = `${intro}<div class="mute">当前监听地址由启动参数固定，无法在此修改。</div>`; return; }
       box.innerHTML = `${intro}
@@ -49,10 +49,9 @@ export async function mountRemote(box) {
           <label class="ck"><input type="checkbox" id="rQrTok" ${qrToken ? 'checked' : ''}> 二维码包含访问令牌（任何能看到二维码的人都可以登录）</label>
           <div class="row"><span class="mute">访问令牌</span> <span class="mono" id="rTok">${reveal ? esc(r.token) : '••••••••••••••••'}</span>
             <button type="button" class="sm" id="rShow">${reveal ? '隐藏' : '显示'}</button><button type="button" class="sm" id="rCopy">复制</button><button type="button" class="sm" id="rNew">新建令牌</button></div>
-          <div class="row"><span class="mute">Windows 防火墙</span>
+          <div class="row"><span class="mute">Windows 防火墙</span><button type="button" class="tm-info" data-tip="连接失败时检查同一局域网、专用网络设置及访客隔离。" aria-label="连接失败时检查同一局域网、专用网络设置及访客隔离。">i</button>
             ${r.firewall.exists ? '<span class="good">已允许专用网络访问</span>' : '<span class="bad">尚未配置规则</span>'}
             ${r.firewall.canManage ? `<button type="button" class="sm" id="rFw">${r.firewall.exists ? '移除规则' : '立即允许'}</button>` : '<span class="mute">（需要管理员权限）</span>'}</div>
-          <div class="mute">若手机无法连接，请检查是否连接同一无线网络、Windows 网络类型是否为专用，以及路由器是否启用了访客网络隔离。</div>
           <div class="row">${r.managed ? '<button type="button" class="danger" id="rOff">关闭远程访问</button>' : '<span class="mute">由启动参数控制，请修改启动参数以关闭。</span>'}</div>
         </div>
         ${cur ? `<div class="qrbox"><img src="${q}" alt="手机访问 TraceMe 的二维码" width="200" height="200"></div>` : ''}

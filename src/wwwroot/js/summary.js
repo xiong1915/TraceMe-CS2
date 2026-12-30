@@ -56,7 +56,6 @@ export function mount(root) {
     const host = $('#list', root);
     if (!store.targets.length) {
       host.innerHTML = `<div class="panel empty"><h2>尚未添加追踪目标</h2>
-        <p>添加主机即可开启持续逐跳路由追踪；如需自动监测完美平台 CS2，请切换至 <a href="#/cs2">CS2 监测</a>。</p>
         <p><button class="primary" id="add2">+ 添加目标</button> <button id="quick">追踪 223.5.5.5 (阿里DNS)</button></p></div>`;
       $('#add2', host).onclick = addTarget;
       $('#quick', host).onclick = async () => { const r = await post('/targets', { host: '223.5.5.5', name: '阿里 DNS 参考节点', method: 'icmp' }); location.hash = '#/t/' + r.id; };

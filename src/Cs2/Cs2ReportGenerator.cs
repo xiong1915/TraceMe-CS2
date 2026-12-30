@@ -218,7 +218,7 @@ public static class Cs2ReportGenerator
 
         // 9. 路由及变化记录
         sb.Append("<h2>9. 路由及变化记录</h2>");
-        sb.Append("<p class='mute'>说明：主动探测路由路径（ICMP/UDP/TCP）可能与 CS2 实际游戏 UDP 转发路径（尤其是 SDR 中继封装路径）存在差异，仅供参考。</p>");
+        sb.Append("<p class='mute'>主动探测路径可能与游戏实际 UDP/SDR 路径不同。</p>");
         if (routes.Count == 0) sb.Append("<p class='mute'>暂无逐跳路由快照。</p>");
         else
         {
@@ -240,7 +240,7 @@ public static class Cs2ReportGenerator
         sb.Append($"<div class='kpi'><span>操作指令遗漏</span><b>{FI(m.TotalCmdDrop, " 次")}</b></div>");
         sb.Append($"<div class='kpi'><span>UDP 到达间隔抖动</span><b>{F(m.AvgUdpIatJitterMs, " ms")}</b></div>");
         sb.Append($"<div class='kpi'><span>UDP 到达间隔异常次数</span><b>{m.UdpIatAnomalyCount} 次</b></div></div>");
-        if (!m.HasConsoleLogData) sb.Append("<p class='mute'>注：未启用可选控制台日志（-condebug），因此游戏自身报告丢包/Tick 遗漏/指令遗漏显示为「不可用」。</p>");
+        if (!m.HasConsoleLogData) sb.Append("<p class='mute'>未获取游戏日志，游戏报告丢包、Tick 遗漏和指令遗漏不可用。</p>");
 
         // 11. 可能故障位置
         sb.Append($"<h2>11. 可能故障位置</h2><div class='box {(diag.Severity == "bad" ? "bad" : diag.Severity == "warn" ? "warn" : "ok")}'><b>定位：{E(diag.Location)}</b><br>{E(diag.Summary)}</div>");

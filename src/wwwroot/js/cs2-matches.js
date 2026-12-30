@@ -16,9 +16,8 @@ export function mount(root) {
     <div class="page-head">
       <div class="grow">
         <h1 class="page-title">历史对局</h1>
-        <div class="page-sub">每场对局自动独立归档，勾选 2 场以上可横向对比，可在「更多」中导出文件。</div>
       </div>
-      <button type="button" class="pill" id="btnCompare" disabled>横向对比 (0)</button>
+      <button type="button" class="pill" id="btnCompare">横向对比 (0)</button>
       <button type="button" class="pill" id="btnRefresh">刷新</button>
     </div>
 
@@ -77,7 +76,7 @@ export function mount(root) {
 
   function updateCompareBtn() {
     const b = $('#btnCompare', root);
-    b.disabled = selected.size < 2;
+    b.classList.toggle('tm-inactive', selected.size < 2);
     b.textContent = `横向对比 (${selected.size})`;
   }
 
@@ -85,7 +84,7 @@ export function mount(root) {
     updateCompareBtn();
     const host = $('#matchTable', root);
     if (!list.length) {
-      host.innerHTML = '<div class="empty"><h2>暂无匹配的历史对局</h2>打开 CS2 完成一场对局后，这里会自动生成档案与报告。</div>';
+      host.innerHTML = '<div class="empty"><h2>暂无匹配的历史对局</h2></div>';
       return;
     }
     host.innerHTML = `<label class="tm-entry mute"><input type="checkbox" id="chkAll" ${list.every(m=>selected.has(m.id))?'checked':''}>全选当前列表 · ${list.length} 场</label>` + list.map(m => {
@@ -169,7 +168,7 @@ export function mount(root) {
             <div class="cs2-pre">${esc((m.transitions || []).map(t => `${fmtTime(t.t, true)}  ${STATE_ZH[t.from] || t.from} → ${STATE_ZH[t.to] || t.to}  ${t.reason}`).join('\n') || '无记录')}</div>
           </fieldset>
           <fieldset><legend>路由快照 (${(d.routes || []).length}) &amp; 异常 (${(d.anomalies || []).length})</legend>
-            <div class="mute" style="font-size:13px">本场共保存 ${d.samples.length} 帧采样、${(d.routes || []).length} 次路由快照、${(d.anomalies || []).length} 条异常/打点证据。</div>
+            <div class="mute" style="font-size:13px">${d.samples.length} 个样本 · ${(d.routes || []).length} 次路由快照 · ${(d.anomalies || []).length} 条证据</div>
             ${(d.anomalies || []).length ? `<ul style="margin:6px 0 0;padding-left:18px;font-size:13px">${d.anomalies.map(a => `<li>${fmtTime(a.started, true)} <b>${esc(a.type)}</b> — ${esc(a.summary)}</li>`).join('')}</ul>` : ''}
           </fieldset>
         </div>
@@ -186,6 +185,7 @@ export function mount(root) {
   }
 
   async function doCompare() {
+    if (selected.size < 2) return toast('请至少选择两场对局', 'info', 2400);
     try {
       const r = await post('/cs2/matches/compare', { ids: [...selected] });
       const ms = r.matches || [];

@@ -36,7 +36,6 @@ function openGuide() {
   openDialog(`
     <div class="hd"><h2>TraceMe 使用说明</h2><span class="spacer"></span><button type="submit" value="cancel" class="ghost sm" aria-label="关闭">✕</button></div>
     <div class="bd">
-      <p class="mute" style="margin:0">专为 CS2 与完美世界竞技平台设计的本地被动网络监测工具，所有数据仅保存在本地 D 盘，不上传任何第三方。</p>
       <div class="apple-group">
         <div class="apple-row">
           <div class="apple-step-num">1</div>
@@ -67,13 +66,47 @@ function openGuide() {
           </div>
         </div>
       </div>
-      <div class="apple-note">提示：服务器禁 Ping 时会标记为「ICMP 受限」，绝不误报为 100% 游戏丢包；未在 Steam 启动选项手动添加 <code class="mono">-condebug</code> 时，游戏报告丢包与 Tick 遗漏会如实显示「不可用」。</div>
+      <div class="apple-note">ICMP 受限不代表游戏丢包。未在 Steam 启动选项手动添加 <code class="mono">-condebug</code> 时，游戏报告丢包与 Tick 遗漏显示「不可用」。</div>
     </div>
     <div class="ft"><button class="primary" value="cancel">知道了</button></div>
   `);
 }
 
+// 共享提示层，避免卡片裁切提示，也支持键盘和触屏。
+const tip = document.createElement('div');
+tip.className = 'tm-tooltip';
+tip.setAttribute('role', 'tooltip');
+tip.id = 'tm-tooltip';
+function hideTip() {
+  tip.remove();
+  document.querySelector('[aria-describedby="tm-tooltip"]')?.removeAttribute('aria-describedby');
+}
+function showTip(event) {
+  const owner = event.target.closest('[data-tip]');
+  if (!owner || owner.disabled) return;
+  hideTip();
+  tip.textContent = owner.id === 'cs2DirIn' && owner.value ? owner.value : owner.dataset.tip;
+  (owner.closest('dialog') || document.body).append(tip);
+  owner.setAttribute('aria-describedby', tip.id);
+  const r = owner.getBoundingClientRect();
+  const x = Math.min(innerWidth - tip.offsetWidth - 10, r.left + (r.width - tip.offsetWidth) / 2);
+  tip.style.left = Math.max(10, x) + 'px';
+  tip.style.top = (r.bottom + tip.offsetHeight + 12 < innerHeight
+    ? r.bottom + 7 : Math.max(6, r.top - tip.offsetHeight - 7)) + 'px';
+}
+for (const type of ['pointerover', 'focusin', 'click']) document.addEventListener(type, e => {
+  if (e.target.closest('[data-tip]') && (type !== 'click' || e.target.closest('.tm-info'))) showTip(e);
+  else if (tip.isConnected && type !== 'pointerover') hideTip();
+});
+for (const type of ['pointerout', 'focusout']) document.addEventListener(type, e => {
+  if (tip.isConnected && e.target.closest('[data-tip]')) hideTip();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && tip.isConnected) hideTip(); });
+document.addEventListener('scroll', () => { if (tip.isConnected) hideTip(); }, true);
+window.addEventListener('resize', hideTip);
+
 function route() {
+  hideTip();
   const h = location.hash || '#/cs2';
   const menuEl = $('#menu'); if (menuEl) menuEl.hidden = true;
   current?.destroy?.(); current = null;

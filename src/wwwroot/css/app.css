@@ -281,7 +281,7 @@ h3{font-size:14.5px}
 .mob-tabbar{display:none}
 
 /* 页面大标题（Apple Large Title） */
-.page-head{display:flex;align-items:flex-end;gap:14px;margin-bottom:18px;flex-wrap:wrap}
+.page-head{display:flex;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
 .page-title{font-size:26px;font-weight:700;letter-spacing:-.025em;line-height:1.2;color:var(--ink)}
 .page-sub{font-size:13.5px;color:var(--mute);margin-top:3px}
 
@@ -442,8 +442,9 @@ label.ck{display:flex;gap:8px;align-items:center;font-size:13.5px}
 .apple-row{
   display:flex;
   align-items:center;
-  gap:14px;
-  padding:14px 18px;
+  gap:12px;
+  padding:10px 16px;
+  min-height:50px;
   position:relative;
 }
 .apple-row + .apple-row::before{
@@ -537,7 +538,7 @@ details.apple-fold[open] .fold-chev{transform:rotate(90deg)}
 .badge.warn{background:var(--warn-bg);color:var(--warn)}
 .badge.bad{background:var(--bad-bg);color:var(--bad)}
 .badge.plain{background:var(--panel3);color:var(--mute)}
-.empty{padding:48px 20px;text-align:center;color:var(--mute);font-size:13.5px}
+.empty{padding:30px 16px;text-align:center;color:var(--mute);font-size:13.5px}
 .empty h2{color:var(--ink);margin-bottom:6px;font-size:16px}
 
 /* stats strip */
@@ -929,3 +930,26 @@ fieldset legend{padding:0 6px;color:var(--mute);font-size:12px;font-weight:600}
 .tm-entry a:hover,.tm-archive a:hover{text-decoration:underline}
 @media(max-width:740px){.tm-legend{grid-template-columns:repeat(2,minmax(0,1fr))}.tm-entry{padding:12px}}
 @media(max-width:520px){#setTabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;box-sizing:border-box}}
+/* 保留数据层级，帮助文字按需显示 */
+.apple-row input:not([type=checkbox]),.apple-row select{max-width:100%;min-width:0}
+#aliases:not(:has(.row)){display:none}
+.empty h2:only-child,.empty p:last-child{margin-bottom:0}
+.tm-inactive{color:var(--mute)}
+.tm-variables{font-size:13px;color:var(--mute);overflow-wrap:anywhere}
+.tm-variables summary{cursor:pointer;color:var(--accent)}
+.tm-variables[open] summary{margin-bottom:6px}
+button.tm-info{
+  display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;
+  width:17px;height:17px;min-width:17px;min-height:17px;padding:0;margin-left:6px;
+  border:1.4px solid currentColor;border-radius:50%;background:transparent;
+  color:var(--mute);box-shadow:none;font:600 12px/1 system-ui;cursor:help
+}
+button.tm-info:is(:hover,:focus-visible){color:var(--accent);background:transparent}
+.tm-tooltip{
+  position:fixed;z-index:10000;pointer-events:none;box-sizing:border-box;
+  width:max-content;max-width:min(300px,calc(100vw - 20px));overflow-wrap:anywhere;
+  padding:8px 12px;border:1px solid var(--line);border-radius:11px;
+  color:var(--ink);background:var(--panel);font-size:13px;line-height:1.5;
+  box-shadow:0 4px 18px #0002
+}
+.apple-row:has(#cs2DirIn,#cs2LogPath,.ios-switch) .apple-row-main{min-width:min(185px,100%);overflow-wrap:anywhere}

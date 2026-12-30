@@ -9,8 +9,7 @@ export function mount(root) {
   root.innerHTML = `
     <div class="page-head">
       <div class="grow">
-        <h1 class="page-title">服务器质量</h1>
-        <div class="page-sub">长期统计各服务器线路表现，直连游戏服与 Steam SDR 中继严格分类对比。</div>
+        <h1 class="page-title">服务器质量<span id="formulaBox"></span></h1>
       </div>
       <div class="seg" id="sdrSeg">
         <button type="button" data-m="all" class="on">全部</button>
@@ -28,7 +27,6 @@ export function mount(root) {
       <label class="ios-switch"><input type="checkbox" id="chkHigh"><span class="track"></span><span>仅高频异常线路</span></label>
     </div>
 
-    <div class="apple-note" style="margin-bottom:14px" id="formulaBox">评分公式加载中…</div>
     <div class="panel flush"><div id="srvTbl"></div></div>`;
 
   let sequence = 0;
@@ -50,10 +48,10 @@ export function mount(root) {
   }
 
   function render() {
-    $('#formulaBox', root).innerHTML = `<details><summary>评分如何计算？</summary>${esc(formula)}</details>`;
+    $('#formulaBox', root).innerHTML = formula ? `<button type="button" class="tm-info" data-tip="${esc(formula)}" aria-label="${esc(formula)}">i</button>` : '';
     const host = $('#srvTbl', root);
     if (!servers.length) {
-      host.innerHTML = '<div class="empty"><h2>暂无服务器聚合统计</h2>完成 CS2 对局记录后，会自动在此生成线路质量排行。</div>';
+      host.innerHTML = '<div class="empty"><h2>暂无服务器聚合统计</h2></div>';
       return;
     }
     host.innerHTML = servers.map(s => `

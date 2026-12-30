@@ -230,7 +230,6 @@ export async function appRuleDialog(rule = null, prefill = {}) {
   const html = `
     <div class="hd"><h2>${edit ? '监测设置' : '监测应用'}</h2></div>
     <div class="bd">
-      <p class="mute" style="margin:0">应用运行期间，TraceMe 会追踪与游戏通信的服务器，帮助区分本地、运营商、跨网线路和服务器问题。应用关闭时自动保存报告。</p>
       <div class="fgrid" style="grid-template-columns:2fr 2fr">
         <label class="f">程序文件名<input name="processName" required list="exes" value="${esc(r.processName)}" placeholder="cod.exe" ${edit ? 'readonly' : 'autofocus'} autocomplete="off"></label>
         <label class="f">显示名称（可选）<input name="label" maxlength="60" value="${esc(r.label ?? '')}" placeholder="Call of Duty"></label>
@@ -238,12 +237,11 @@ export async function appRuleDialog(rule = null, prefill = {}) {
       <datalist id="exes">${[...names].map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join('')}</datalist>
       <fieldset><legend>服务器追踪方式</legend>
         <div class="fgrid">
-          <label class="f">探测方式<select name="method"><option value="icmp">ICMP（探测服务器）</option><option value="udp">UDP（游戏端口）</option><option value="tcp">TCP</option></select></label>
+          <label class="f">探测方式<select name="method" data-tip="服务器不响应 ICMP 时可尝试游戏端口 UDP 探测。路径仅显示至最后一个响应节点。"><option value="icmp">ICMP（探测服务器）</option><option value="udp">UDP（游戏端口）</option><option value="tcp">TCP</option></select></label>
           <label class="f">同时追踪的服务器数<input name="maxServers" type="number" min="1" max="10" value="${r.maxServers}"></label>
           <label class="f">游戏服务器最低每秒包数<input name="minPps" type="number" min="0.5" step="0.5" value="${r.minPps}" title="忽略低于此速率的 UDP 端点，如保活和聊天流量"></label>
           <label class="f">追踪间隔<select name="intervalMs"><option value="500">0.5 s</option><option value="1000">1 s</option><option value="2000">2 s</option><option value="5000">5 s</option></select></label>
         </div>
-        <div class="mute" style="margin-top:6px">部分游戏服务器不响应 ICMP，可尝试用游戏端口进行 UDP 探测。路径只能显示到最后一个响应的路由器。</div>
         <div class="row" style="margin-top:8px"><label class="ck"><input type="checkbox" name="useServerPort" ${r.useServerPort ? 'checked' : ''}> 探测游戏实际使用的端口 (UDP/TCP)</label>
           <label class="ck"><input type="checkbox" name="includeTcp" ${r.includeTcp ? 'checked' : ''}> 同时追踪活跃的非网页 TCP 连接</label></div>
       </fieldset>

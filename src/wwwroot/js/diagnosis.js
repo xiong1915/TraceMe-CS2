@@ -26,11 +26,11 @@ const STATUS_NAME = { good: '正常', warn: '波动', bad: '异常', unknown: '�
 const SEG_ZH = { 'Your PC & router': '本地电脑与路由器', 'Your ISP': '宽带运营商', 'The internet': '跨网互联/骨干', 'Game server': '游戏服务器/中继' };
 
 export function pathStrip(d) {
-  if (!d?.segments?.length) return '<div class="mute">完成首轮探测后显示分段路径。</div>';
+  if (!d?.segments?.length) return '<div class="mute">等待首次探测</div>';
   const nodes = d.segments.map(s => `<div class="node ${s.status} ${s.culprit ? 'culprit' : ''}" title="${esc(STATUS_NAME[s.status] || '')}">
       <b>${esc(SEG_ZH[s.name] || s.name)}</b><span>${s.fromHop === s.toHop ? '第 ' + s.fromHop + ' 跳' : `第 ${s.fromHop}–${s.toHop} 跳`}</span>
       <span>${s.avg == null ? '无响应' : fmtMs(s.avg) + ' ms'} · ${fmtPct(s.lossPct)} 丢包</span></div>`);
-  return `<div class="pathstrip"><div class="node you"><b>本机</b><span>当前电脑</span></div>${nodes.map(n => `<div class="arrow">→</div>${n}`).join('')}</div>`;
+  return `<div class="pathstrip"><div class="node you"><b>本机</b></div>${nodes.map(n => `<div class="arrow">→</div>${n}`).join('')}</div>`;
 }
 
 export function verdictCard(d, { advice = true, title } = {}) {

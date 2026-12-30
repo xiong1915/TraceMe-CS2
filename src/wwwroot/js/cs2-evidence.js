@@ -9,8 +9,7 @@ export function mount(root) {
   root.innerHTML = `
     <div class="page-head">
       <div class="grow">
-        <h1 class="page-title">异常证据</h1>
-        <div class="page-sub">集中管理自动捕获的异常与 F8 手动打点，保存异常前后 50 秒上下文供客服或宽带报修使用。</div>
+        <h1 class="page-title">异常证据<button type="button" class="tm-info" data-tip="自动异常和手动打点均记录前后网络快照。" aria-label="自动异常和手动打点均记录前后网络快照。">i</button></h1>
       </div>
       <button type="button" class="pill" id="eRefresh">刷新</button>
     </div>
@@ -48,7 +47,7 @@ export function mount(root) {
   function render() {
     const host = $('#evTbl', root);
     if (!items.length) {
-      host.innerHTML = '<div class="empty"><h2>暂无异常或打点证据</h2>游戏内突然卡顿时按 <b>F8</b>，或等待自动异常检测捕获后显示在这里。</div>';
+      host.innerHTML = '<div class="empty"><h2>暂无异常或打点证据</h2></div>';
       return;
     }
     host.innerHTML = items.map(a => `
@@ -78,7 +77,7 @@ export function mount(root) {
       const html = `<div class="hd"><h2>异常取证详情 — ${esc(a.type)}</h2><span class="spacer"></span><span class="badge plain mono">${esc(a.id)}</span></div>
         <div class="bd">
           <div style="font-size:14px"><b>摘要：</b>${esc(a.summary)}${a.userNote ? `（备注：${esc(a.userNote)}）` : ''}</div>
-          <div class="mute" style="font-size:12.5px">来源：${esc(({'manual+ringbuffer':'手动标记与滚动缓存','lifecycle+ringbuffer':'对局状态与滚动缓存','console.log+ringbuffer':'游戏日志与滚动缓存','etw+probe':'网络事件与主动探测'})[a.dataSource] || a.dataSource)} · 采样上下文 ${(a.contextSamples || []).length} 帧 · 日志 ${(a.rawLogLines || []).length} 行${a.pcapFile ? ` · PCAPNG：${esc(a.pcapFile)}` : ''}</div>
+          <details class="tm-variables"><summary>采集详情</summary>来源：${esc(({'manual+ringbuffer':'手动标记与滚动缓存','lifecycle+ringbuffer':'对局状态与滚动缓存','console.log+ringbuffer':'游戏日志与滚动缓存','etw+probe':'网络事件与主动探测'})[a.dataSource] || a.dataSource)} · 采样上下文 ${(a.contextSamples || []).length} 帧 · 日志 ${(a.rawLogLines || []).length} 行${a.pcapFile ? ` · PCAPNG：${esc(a.pcapFile)}` : ''}</details>
           <fieldset><legend>异常前 / 期间 / 恢复后对比</legend>
             <table><thead><tr><th class="l">指标</th><th>异常前</th><th>异常期间</th><th>恢复后</th></tr></thead><tbody>
               ${row('主动探测平均延迟', a.before?.avgRttMs, a.during?.avgRttMs, a.after?.avgRttMs, ' ms')}

@@ -19,8 +19,8 @@ function colBlock(c) {
 
 const iosRow = (title, desc, id, checked) => `
   <div class="apple-row">
-    <div class="apple-row-main"><b>${title}</b><span>${desc}</span></div>
-    <label class="ios-switch"><input type="checkbox" id="${id}" ${checked ? 'checked' : ''}><span class="track"></span></label>
+    <div class="apple-row-main"><b>${title}${desc ? `<button type="button" class="tm-info" data-tip="${esc(desc)}" aria-label="${esc(desc)}">i</button>` : ''}</b></div>
+    <label class="ios-switch"><input type="checkbox" id="${id}" aria-label="${esc(title)}" ${checked ? 'checked' : ''}><span class="track"></span></label>
   </div>`;
 
 export function mount(root) {
@@ -46,7 +46,6 @@ export function mount(root) {
       <div class="page-head" style="margin-bottom:4px">
         <div class="grow">
           <h1 class="page-title">偏好设置</h1>
-          <div class="page-sub">常用开关与 CS2 连接集中在第一页，改完点击右上角「保存设置」。</div>
         </div>
         <button class="primary pill" type="submit">保存设置</button>
       </div>
@@ -63,31 +62,30 @@ export function mount(root) {
       <!-- Tab 1: CS2 与游戏连接 -->
       <div class="col" style="gap:14px" data-pane="cs2">
         <div>
-          <div class="apple-group-title">CS2 官方状态接口与可选日志</div>
+          <div class="apple-group-title">游戏连接</div>
           <div class="apple-group">
             <div class="apple-row" style="flex-wrap:wrap">
               <div class="apple-row-main">
-                <b>GSI 官方对局状态接口 <span class="badge ${gsi.level === 'A' || gsi.level === 'B' ? 'good' : gsi.level === 'C' ? 'warn' : 'plain'}" style="margin-left:6px">数据源 ${esc(gsi.level)} 级</span></b>
-                <span>安装目录：<span class="mono">${esc(gsi.cs2InstallDir || '未自动检测到')}</span> · 状态：${gsi.gsiInstalled ? (gsi.gsiActive ? '<b class="good">在线接收中</b>' : '<b class="good">已配置</b>，等待启动 CS2') : '<b class="warn">未配置</b>'}</span>
+                <b>官方状态接口（GSI） <span class="badge ${gsi.level === 'A' || gsi.level === 'B' ? 'good' : gsi.level === 'C' ? 'warn' : 'plain'}" style="margin-left:6px">数据源 ${esc(gsi.level)} 级</span></b>
+                <span>${gsi.gsiInstalled ? (gsi.gsiActive ? '<b class="good">在线接收中</b>' : '<b class="good">已配置</b>，等待启动 CS2') : '<b class="warn">未配置</b>'}</span>
               </div>
               <div class="row" style="gap:8px">
-                <input id="cs2DirIn" placeholder="CS2 根目录（可留空自动检测）" value="${esc(gsi.cs2InstallDir || '')}" style="width:260px">
+                <input id="cs2DirIn" aria-label="CS2 安装目录" data-tip="留空时自动检测 CS2 安装目录。" placeholder="CS2 根目录（可留空自动检测）" value="${esc(gsi.cs2InstallDir || '')}" style="width:260px">
                 <button type="button" class="primary pill sm" id="btnGsiInstall">确认并写入 GSI</button>
               </div>
             </div>
             <div class="apple-row" style="flex-wrap:wrap">
               <div class="apple-row-main">
                 <b>游戏自身丢包与 Tick 遥测（可选）</b>
-                <span>${gsi.consoleLogAvailable ? `已检测到日志：<span class="mono">${esc(gsi.consoleLogPath || '')}</span>` : '未启用 -condebug 时仍可正常监测延迟与路由，游戏报告丢包会如实显示「不可用」。想开启请在 Steam → CS2 属性 → 启动选项自行粘贴 -condebug。'}</span>
+                <span>${gsi.consoleLogAvailable ? `已检测到日志：<span class="mono">${esc(gsi.consoleLogPath || '')}</span>` : '未检测到游戏日志'}</span>
               </div>
-              <button type="button" class="sm pill" id="btnCopyCondebug">复制 -condebug</button>
+              <button type="button" class="sm pill" id="btnCopyCondebug" data-tip="将 -condebug 粘贴到 Steam 的 CS2 启动选项，启动游戏后检查日志。">复制 -condebug</button>
             </div>
             <div class="apple-row" style="flex-wrap:wrap">
               <div class="apple-row-main">
                 <b>自定义 console.log 路径（可选）</b>
-                <span>留空则自动使用 CS2 目录下的 <span class="mono">game\\csgo\\console.log</span>。</span>
               </div>
-              <input id="cs2LogPath" class="mono" value="${esc(cs2.customConsoleLogPath || '')}" placeholder="自动检测" style="width:300px">
+              <input id="cs2LogPath" data-tip="留空时读取 CS2 目录下的 game/csgo/console.log。" class="mono" value="${esc(cs2.customConsoleLogPath || '')}" placeholder="自动检测" style="width:300px">
             </div>
           </div>
         </div>
@@ -95,13 +93,13 @@ export function mount(root) {
         <div>
           <div class="apple-group-title">日常监测开关</div>
           <div class="apple-group">
-            ${iosRow('启用 CS2 自动监测', '检测到 cs2.exe 运行后自动识别服务器、切分对局并生成报告。', 'cs2En', cs2.enabled)}
-            ${iosRow('异常时桌面通知', '局内检测到高延迟、丢包或断线时弹出右下角提醒。', 'cs2NotifyA', cs2.notifyOnAnomaly)}
-            ${iosRow('对局结束报告通知', '每场对局归档并生成报告后提醒查看。', 'cs2NotifyM', cs2.notifyOnMatchEnd)}
-            ${iosRow('开机自动启动', '随 Windows 启动并在托盘低耗待机（可选）。', 'cs2Auto', cs2.autoStart)}
-            ${iosRow('同步探测本地默认网关', '用于区分是自家路由器/Wi-Fi 问题还是运营商线路问题。', 'cs2Gw', cs2.probeGateway)}
+            ${iosRow('自动监测 CS2', '', 'cs2En', cs2.enabled)}
+            ${iosRow('异常通知', '', 'cs2NotifyA', cs2.notifyOnAnomaly)}
+            ${iosRow('对局结束通知', '', 'cs2NotifyM', cs2.notifyOnMatchEnd)}
+            ${iosRow('开机自动启动', '', 'cs2Auto', cs2.autoStart)}
+            ${iosRow('同步探测网关', '用于区分是自家路由器/Wi-Fi 问题还是运营商线路问题。', 'cs2Gw', cs2.probeGateway)}
             ${iosRow('只读追踪 console.log', '仅以只读方式解析日志中的游戏遥测，不修改游戏文件。', 'cs2Log', cs2.readConsoleLog)}
-            ${iosRow('挂载系统托盘图标', '点击窗口右上角 × 时缩到右下角托盘继续后台记录。', 'cs2Tray', cs2.enableTray)}
+            ${iosRow('显示托盘图标', '点击窗口右上角 × 时缩到右下角托盘继续后台记录。', 'cs2Tray', cs2.enableTray)}
           </div>
         </div>
       </div>
@@ -114,7 +112,7 @@ export function mount(root) {
             <div class="apple-row" style="flex-wrap:wrap">
               <div class="apple-row-main">
                 <b>本地数据目录</b>
-                <span>数据库、中文报告、证据 ZIP 与 WebView2 缓存均存放在此处。修改后重启生效。</span>
+                <span>修改后重启生效。</span>
               </div>
               <div class="row" style="gap:8px">
                 <input id="dataDirIn" class="mono" value="${esc(storage.dataDir)}" style="width:280px">
@@ -168,11 +166,11 @@ export function mount(root) {
           <div class="apple-group-title">外观与提示</div>
           <div class="apple-group">
             <div class="apple-row">
-              <div class="apple-row-main"><b>界面外观</b><span>与左下角快速切换同步，支持跟随 Windows 深浅色。</span></div>
+              <div class="apple-row-main"><b>界面外观</b></div>
               <select id="theme" style="width:140px"><option value="auto">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select>
             </div>
-            ${iosRow('播放告警提示音', '在窗口内发生告警事件时播放提示音。', 'sound', lsGet('sound', true))}
-            ${iosRow('启用系统通知权限', '向 WebView2 / 浏览器申请桌面通知权限。', 'notif', lsGet('notify', false))}
+            ${iosRow('告警提示音', '', 'sound', lsGet('sound', true))}
+            ${iosRow('系统通知权限', '', 'notif', lsGet('notify', false))}
           </div>
         </div>
 
@@ -197,9 +195,7 @@ export function mount(root) {
               <label class="f">断线重连合并窗口 (秒)<input id="cs2Rec" type="number" min="30" max="1800" value="${cs2.reconnectWindowSeconds}"></label>
             </div>
             <div class="row">
-              <span class="mute" style="font-size:12.5px">默认阈值已针对 CS2 低延迟对抗调优，一般无需手动修改。</span>
-              <span class="spacer"></span>
-              <button type="button" class="sm pill" id="btnResetCs2Defaults">恢复推荐默认值</button>
+              <button type="button" class="sm pill" style="margin-left:auto" id="btnResetCs2Defaults">恢复推荐默认值</button>
             </div>
           </div>
         </details>
@@ -219,12 +215,11 @@ export function mount(root) {
         </div></section>
 
         <section class="panel"><div class="hd"><h3>自定义主机别名</h3><span class="spacer"></span><button type="button" id="addAlias" class="sm pill">+ 添加</button></div><div class="bd col" id="aliases">
-          <div class="mute">为特定路由器 IP 指定便于识别的中文名称。</div>
           ${Object.entries(s.aliases).map(([ip, n]) => aliasRow(ip, n)).join('')}
         </div></section>
 
         <section class="panel"><div class="hd"><h3>自定义列</h3><span class="spacer"></span><button type="button" id="addCol" class="sm pill">+ 添加列</button></div><div class="bd col" id="cols">
-          <div class="mute">在沙箱中执行的 JavaScript 函数，可用变量：<span class="mono">Average, Minimum, Maximum, Current, Jitter, LostPacketCount, TotalPacketCount, PacketLossPercent, HopNumber, IPAddress, HostName</span>。</div>
+          <details class="tm-variables"><summary>公式可用变量</summary><span class="mono">Average, Minimum, Maximum, Current, Jitter, LostPacketCount, TotalPacketCount, PacketLossPercent, HopNumber, IPAddress, HostName</span></details>
           ${s.columns.map(colBlock).join('')}
         </div></section>
 

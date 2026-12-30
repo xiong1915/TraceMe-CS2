@@ -142,7 +142,7 @@ function drawCurve(canvas, curve, pointer, interval) {
 }
 
 function lastMatchCard(m) {
-  if (!m) return '<div class="empty">首场对局结束后，这里会显示网络质量和对局报告。</div>';
+  if (!m) return '<div class="empty">暂无对局</div>';
   const address = m.serverIp ? esc(m.serverIp) + (m.serverPort ? ':' + m.serverPort : '') : '地址不可用';
   return `
     <div class="tm-archive">
@@ -165,7 +165,7 @@ export function mount(root) {
         <h1 class="page-title">实时监测</h1>
         <div class="page-sub" id="cs2Sub">正在读取本地监测状态…</div>
       </div>
-      <button type="button" class="cs2-mark-btn" id="btnMark" title="窗口内按 F8，游戏内使用请在托盘启用全局 F8">标记卡顿 <kbd>F8</kbd></button>
+      <button type="button" class="cs2-mark-btn" id="btnMark" data-tip="保存卡顿前 30 秒至恢复后 20 秒的网络快照。游戏内使用 F8 需先在托盘启用全局快捷键。">标记卡顿 <kbd>F8</kbd></button>
     </div>
 
     <div id="cs2GuideArea" style="margin-bottom:14px"></div>
@@ -178,7 +178,7 @@ export function mount(root) {
     <div id="tmLive" hidden>
     <div class="panel" style="margin-bottom:14px">
       <div class="hd tm-chart-head">
-        <h3>实时趋势</h3>
+        <h3>实时趋势<button type="button" class="tm-info" data-tip="曲线空白表示缺测。UDP 间隔异常不代表游戏丢包。" aria-label="曲线空白表示缺测。UDP 间隔异常不代表游戏丢包。">i</button></h3>
         <span class="spacer"></span>
         <div class="tm-range" role="group" aria-label="趋势时间范围">
           <button type="button" data-seconds="30" aria-pressed="false">近 30 秒</button>
@@ -188,7 +188,7 @@ export function mount(root) {
       </div>
       <div class="bd" style="padding:12px 16px 14px"><div class="tm-legend">${['探测延迟','探测抖动','探测丢包','UDP 间隔异常'].map(name => `<span>${name}<strong>—</strong></span>`).join('')}</div>
         <canvas class="cs2-canvas" id="cs2Chart" aria-label="探测延迟和抖动使用独立刻度，下方分别标出探测丢包和 UDP 间隔异常"></canvas>
-        <div class="tm-footnote"><b id="trendTime"></b><span>移动鼠标查看采样值 · 曲线空白表示缺测 · 间隔异常不代表游戏丢包</span></div></div>
+        <div class="tm-footnote"><b id="trendTime"></b></div></div>
     </div>
 
     <div class="cs2-grid2" style="margin-bottom:14px">
@@ -238,7 +238,7 @@ export function mount(root) {
           <svg class="fold-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4"/></svg>
           <h3>当前逐跳路由</h3>
           <span class="spacer"></span>
-          <span class="mute" style="font-size:12px" id="routeHint">探测路径可能与实际游戏 UDP/SDR 路径不同</span>
+          <button type="button" class="tm-info" data-tip="主动探测与游戏实际 UDP 或 SDR 转发路径可能不同。" aria-label="主动探测与游戏实际 UDP 或 SDR 转发路径可能不同。">i</button>
         </summary>
         <div class="bd" style="padding:0;overflow-x:auto" id="cs2Route"></div>
       </details>
@@ -254,7 +254,6 @@ export function mount(root) {
     openDialog(`
       <div class="hd"><h2>标记卡顿现场</h2><span class="spacer"></span><button type="submit" value="cancel" class="ghost sm">✕</button></div>
       <div class="bd">
-        <p class="mute" style="margin:0;font-size:13px">系统会立即截取<b>卡顿前 30 秒 + 当前 + 恢复后 20 秒</b>的延迟、路由、网关与参考节点快照，永久保存到异常证据库。</p>
         <label class="f">备注（可选）<input name="note" value="我刚卡顿了" placeholder="例如：对枪瞬移、拉回、丢包红字" autofocus></label>
       </div>
       <div class="ft">
@@ -278,7 +277,6 @@ export function mount(root) {
         <p style="margin:0;font-size:13.5px">确认将官方回调配置文件 <code class="mono">gamestate_integration_traceme.cfg</code> 写入以下目录的 <code class="mono">game\\csgo\\cfg\\</code> 下吗？</p>
         <div class="apple-note mono">${esc(detectedDir || '自动检测 CS2 安装路径')}</div>
         <ul class="mute" style="margin:0;padding-left:18px;font-size:12.5px">
-          <li>只用于读取地图、热身/正式、回合与比分，帮助准确切分每一场对局</li>
           <li><b>不会</b>修改任何游戏二进制文件、Steam 启动参数或系统网络设置</li>
         </ul>
       </div>
@@ -372,23 +370,20 @@ export function mount(root) {
             <div class="apple-step-num ${!needAdmin ? 'done' : ''}">${!needAdmin ? '✓' : '1'}</div>
             <div class="apple-row-main">
               <b>管理员权限（捕获 CS2 游戏连接）</b>
-              <span>${!needAdmin ? '已就绪，可以被动识别 CS2 的 UDP 对局服务器与完整路由。' : 'Windows 需要管理员权限才能读取游戏的 UDP 连接与中间路由地址。'}</span>
             </div>
             ${needAdmin ? '<button type="button" class="primary pill sm" id="gElev">以管理员重启</button>' : '<span class="badge good">已就绪</span>'}
           </div>
           <div class="apple-row">
             <div class="apple-step-num ${!needGsi ? 'done' : ''}">${!needGsi ? '✓' : '2'}</div>
             <div class="apple-row-main">
-              <b>连接 CS2 官方状态接口 (GSI)</b>
-              <span>${!needGsi ? '已配置，进入对局后自动获取地图、回合与比分。' : '仅写入官方回调配置文件，不改游戏文件或启动参数。'}</span>
+              <b>CS2 官方状态接口（GSI）<button type="button" class="tm-info" data-tip="读取地图、回合和比分，用于区分对局。" aria-label="读取地图、回合和比分，用于区分对局。">i</button></b>
             </div>
             ${needGsi ? '<button type="button" class="primary pill sm" id="gInstallGsi">一键配置 GSI</button>' : '<span class="badge good">已配置</span>'}
           </div>
           <div class="apple-row">
             <div class="apple-step-num">3</div>
             <div class="apple-row-main">
-              <b>正常打开 CS2 开始对局</b>
-              <span>无需手动输 IP。游戏内突然卡顿时，在托盘启用全局 <b>F8</b> 或右键托盘图标即可留存证据。</span>
+              <b>CS2 对局</b>
             </div>
             <span class="badge plain">待启动游戏</span>
           </div>
@@ -398,7 +393,7 @@ export function mount(root) {
       guideHtml = `<section class="panel tm-standby">
         <div class="tm-pulse"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M5 25h10l5-13 8 24 5-11h10"/></svg></div>
         <div class="grow"><h2>${title}</h2>
-        <div class="mute">${!s.enabled ? '在偏好设置中开启 CS2 监测。' : s.cs2Running && s.endpointUncertain && s.candidates?.length ? esc(s.endpointUncertaintyReason || '候选端点待确认') : '进入对局后自动识别服务器并记录网络质量。'}</div>
+        ${s.enabled && s.cs2Running && s.endpointUncertain && s.candidates?.length ? `<div class="mute">${esc(s.endpointUncertaintyReason || '候选端点待确认')}</div>` : ''}
         <div class="tm-sources">${ds.etwActive ? '网络采集在线' : '网络采集未连接'} · ${ds.gsiActive ? 'GSI 在线' : ds.gsiInstalled ? 'GSI 已配置' : 'GSI 未配置'}</div></div>
         <a href="#/settings">监测设置 ›</a></section>`;
     }
@@ -465,7 +460,7 @@ export function mount(root) {
     } else {
       $('#diagConf', root).textContent = '等待数据';
       $('#diagConf', root).className = 'badge plain';
-      setHtml($('#cs2Diag', root), '<div class="empty" style="padding:26px 12px">采集到对局样本后，会自动判断问题更可能出在本地网络、运营商链路还是游戏服务器。</div>');
+      setHtml($('#cs2Diag', root), '<div class="empty" style="padding:26px 12px">等待采样</div>');
     }
 
     const anoms = s.recentAnomalies || [];
@@ -479,7 +474,7 @@ export function mount(root) {
             <div class="mute" style="font-size:12px;margin-top:2px">${esc(a.summary)}</div>
           </div>
         </div>`).join('')
-      : '<div class="empty" style="padding:26px 12px">暂无异常或手动打点记录。卡顿时按 <b>F8</b> 即可快速记录。</div>');
+      : '<div class="empty" style="padding:26px 12px">暂无异常或打点</div>');
 
     // ---- 5. 底部折叠专业明细（不重置折叠状态）
     $('#dsLevelChip', root).textContent = `数据源 ${ds.level || 'D'} 级`;
@@ -513,7 +508,7 @@ export function mount(root) {
         <td>${c.confidence}%</td><td>${c.ppsIn}/${c.ppsOut}</td><td>${fmtOpt(c.udpIatJitterMs)} / ${fmtOpt(c.udpIatMaxGapMs)} ms</td>
         <td class="l mute">${esc([c.asn, c.isp, c.region].filter(Boolean).map(x=>x==='Private network'?'专用网络':x).join(' · ') || '未知')}</td>
         <td class="l mute" style="white-space:normal;max-width:320px;font-size:12px">${esc((c.evidence || []).join('；'))}</td></tr>`).join('')}</tbody></table>`
-      : '<div class="empty" style="padding:22px">当前无活跃候选端点（需要管理员权限开启 ETW 且 cs2.exe 产生公网 UDP 流量）。</div>');
+      : '<div class="empty" style="padding:22px">暂无活跃端点<button type="button" class="tm-info" data-tip="需要管理员权限、ETW 采集和 CS2 公网 UDP 流量。" aria-label="需要管理员权限、ETW 采集和 CS2 公网 UDP 流量。">i</button></div>');
 
     const rt = s.latestRoute;
     setHtml($('#cs2Route', root), rt?.hops?.length
@@ -521,7 +516,7 @@ export function mount(root) {
         <tr class="${h.ip ? '' : 'noresp'}"><td>${h.hop}</td><td class="l mono">${esc(h.ip || '无回应 (*)')}</td>
         <td class="l mute">${esc([h.asn, h.isp, h.region].filter(Boolean).map(x=>x==='Private network'?'专用网络':x).join(' · ') || '—')}</td>
         <td>${fmtMs(h.avgMs)}</td><td>${fmtMs(h.lastMs)}</td><td>${h.status === 'no_response' ? '—' : fmtPct(h.lossPct)}</td><td class="l">${esc(PROBE_ZH[h.status] || h.status)}</td></tr>`).join('')}</tbody></table>`
-      : '<div class="empty" style="padding:22px">暂无逐跳路由数据（锁定 CS2 对局服务器后自动追踪）。</div>');
+      : '<div class="empty" style="padding:22px">暂无逐跳路由数据</div>');
   }
 
   const onMark = () => load();

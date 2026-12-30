@@ -15,9 +15,8 @@ function describe(a) {
 
 export function mount(root) {
   let dead = false, rules = [];
-  root.innerHTML = `<div class="row" style="margin-bottom:10px"><h2 class="grow">告警规则</h2><button class="primary" id="add">+ 新建告警</button></div>
-    <div id="active"></div><div class="panel flush"><div id="list" class="list"></div></div>
-    <p class="mute">每轮探测完成后自动评估告警规则；条件触发时通知一次，恢复后按选项通知一次。</p>`;
+  root.innerHTML = `<div class="row" style="margin-bottom:10px"><h2 class="grow">告警规则<button type="button" class="tm-info" data-tip="每轮探测后评估规则。触发时通知，恢复通知可选。" aria-label="每轮探测后评估规则。触发时通知，恢复通知可选。">i</button></h2><button class="primary" id="add">+ 新建告警</button></div>
+    <div id="active"></div><div class="panel flush"><div id="list" class="list"></div></div>`;
   const tname = id => id ? (store.targets.find(t => t.id === id)?.displayName ?? id) : '全部目标';
 
   async function load() {
@@ -33,7 +32,7 @@ export function mount(root) {
         <label class="ck" title="启用"><input type="checkbox" data-act="toggle" ${a.enabled ? 'checked' : ''}></label>
         <div class="grow"><b>${esc(a.name)}</b> <span class="badge plain">${esc(tname(a.targetId))}</span><div class="mute">${esc(describe(a))} → ${a.actions.map(x => esc(({toast:'桌面提醒',sound:'提示音',webhook:'网络回调',email:'邮件',exec:'运行程序',script:'脚本'})[x.type] || x.type)).join(', ') || '仅记录日志'}</div></div>
         <button class="sm" data-act="test">测试</button><button class="sm" data-act="edit">编辑</button><button class="sm danger" data-act="del">删除</button>
-      </div>`).join('') : '<div class="empty"><h2>尚未配置告警规则</h2><p>在延迟、抖动、丢包越界或路由变更时即时收到提醒。</p><button class="primary" id="add2">创建第一条规则</button></div>';
+      </div>`).join('') : '<div class="empty"><h2>尚未配置告警规则</h2><button class="primary" id="add2">创建第一条规则</button></div>';
     $('#add2', root)?.addEventListener('click', add);
   }
   async function add() {

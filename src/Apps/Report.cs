@@ -85,7 +85,7 @@ public static class ReportBuilder
             }
             sb.Append("</tbody></table>");
         }
-        sb.Append("<p class='mute' style='margin-top:28px'>若只有中间节点不响应，后续节点正常，可能是路由器限制 ICMP 响应。游戏服务器不回应探测时，仅分析到最后一个响应节点。</p></body></html>");
+        sb.Append("<p class='mute' style='margin-top:14px'>中间节点可能限制 ICMP 响应。服务器无响应时，路径仅显示至最后一个响应节点。</p></body></html>");
         return sb.ToString();
     }
 }

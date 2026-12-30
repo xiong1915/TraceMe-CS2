@@ -25,7 +25,7 @@ function mountList(root) {
 
   root.innerHTML = `
     <div class="row pagehead" style="margin-bottom:12px">
-      <div class="grow"><h2>应用追踪</h2><div class="mute">查看各程序的实时连接端点，自动追踪游戏服务器并诊断网络问题位置。</div></div>
+      <div class="grow"><h2>应用追踪</h2></div>
       <input id="q" type="search" placeholder="筛选应用…" style="width:180px" aria-label="筛选应用" value="${esc(f.q)}">
       <label class="ck"><input type="checkbox" id="fg" ${f.games ? 'checked' : ''}> 仅看游戏</label>
       <label class="ck" title="显示全部运行中的进程"><input type="checkbox" id="fa" ${f.all ? 'checked' : ''}> 全部进程</label>
@@ -55,7 +55,6 @@ function mountList(root) {
     const body = $('#body', root);
     if (!apps.length) {
       body.innerHTML = `<div class="panel empty"><h2>${data.capture.live ? '当前没有应用使用网络' : '暂无可显示的应用'}</h2>
-        <p>启动游戏或选择要监测的应用，连接服务器后将自动开始路由追踪。</p>
         <div class="row" style="justify-content:center">${popular().map(g => `<button class="sm" data-quick="${esc(g.exe)}">${esc(g.name)}</button>`).join('')}</div></div>`;
       loadGames();
       return;
@@ -70,7 +69,7 @@ function mountList(root) {
     const v = a.verdict;
     return `<tr data-key="${esc(a.key)}" tabindex="0">
       <td class="l"><div class="appcell">${appIcon(a.key, a.friendly || a.name)}<div><b>${esc(a.friendly || a.name)}</b> ${a.friendly ? `<span class="mute mono">${esc(a.name)}</span>` : ''} ${a.isGame ? '<span class="chip game">游戏</span>' : ''}<div class="mob mute">${a.running ? '<span class="dot good"></span> 运行中' : '未运行'}${a.session ? ' · 监测中' : ''} · ↓ ${rate(a.bpsIn)} ↑ ${rate(a.bpsOut)}<br>${a.publicEndpoints} 个公网地址${a.gameEndpoints ? ` · <b>${a.gameEndpoints} 个疑似游戏服务器</b>` : ''}${a.tracedServers ? ` · ${a.tracedServers} 个追踪中` : ''}</div>${v ? `<div class="mob">${sideChip(v)} <span class="mute">${esc(v.headline)}</span></div>` : ''}</div></div></td>
-      <td class="l hm">${a.running ? '<span class="dot good"></span> running' : '<span class="mute">未运行</span>'}${a.session ? ' · <span class="chip warn">会话进行中</span>' : ''}</td>
+      <td class="l hm">${a.running ? '<span class="dot good"></span> 运行中' : '<span class="mute">未运行</span>'}${a.session ? ' · <span class="chip warn">会话进行中</span>' : ''}</td>
       <td class="nowrap hm">↓ ${rate(a.bpsIn)}<br><span class="mute">↑ ${rate(a.bpsOut)}</span></td>
       <td class="l hm">${a.publicEndpoints} 个公网地址${a.gameEndpoints ? ` · <b>${a.gameEndpoints} 个疑似游戏服务器</b>` : ''}${a.tracedServers ? `<div class="mute">${a.tracedServers} 个追踪中</div>` : ''}</td>
       <td class="l"><label class="switch" title="应用运行时自动追踪其服务器"><input type="checkbox" data-watch ${a.rule?.enabled ? 'checked' : ''}> ${a.rule?.enabled ? '开启' : '关闭'}</label></td>
@@ -119,15 +118,15 @@ function mountDetail(root, key) {
 
   root.innerHTML = `<div class="row" style="margin-bottom:10px" id="head"></div><div id="cap"></div>
     <div id="hero"></div>
-    <div class="panel" style="margin-top:14px"><div class="hd"><h3>正在追踪的服务器</h3><span class="mute grow" id="srvhint"></span></div><div id="servers"></div></div>
-    <div class="panel flush" style="margin-top:14px"><div class="hd"><h3>网络连接</h3><span class="mute grow">优先显示最可能的服务器地址</span>
+    <div class="panel" style="margin-top:14px"><div class="hd"><h3>正在追踪的服务器</h3></div><div id="servers"></div></div>
+    <div class="panel flush" style="margin-top:14px"><div class="hd"><h3>网络连接</h3><button type="button" class="tm-info" data-tip="优先显示最可能的游戏服务器地址。" aria-label="优先显示最可能的游戏服务器地址。">i</button><span class="spacer"></span>
       <label class="ck"><input type="checkbox" id="fpub" ${epf.pub ? 'checked' : ''}> 仅公网</label><label class="ck"><input type="checkbox" id="fact" ${epf.active ? 'checked' : ''}> 当前活跃</label></div>
       <div class="bd" id="eps"></div></div>
-    <div class="panel flush" style="margin-top:14px"><div class="hd"><h3>会话记录</h3><span class="mute grow">监测期间每次运行游戏都会生成会话记录和报告</span></div><div id="sessions"></div></div>`;
+    <div class="panel flush" style="margin-top:14px"><div class="hd"><h3>会话记录</h3></div><div id="sessions"></div></div>`;
 
   async function load() {
     try { d = await get('/apps/' + K); } catch (e) {
-      if (!dead) { if (/not found/i.test(e.message)) root.innerHTML = `<div class="panel empty"><h2>${esc(key)} 尚未被识别</h2><p>启动应用后即可在此查看，也可以直接添加监测。</p><p><button class="primary" id="wnow">监测 ${esc(key)}</button> <a href="#/apps">返回应用列表</a></p></div>`, $('#wnow', root).onclick = async () => { await post(`/apps/${K}/watch`, { enabled: true }); location.reload(); }; else toast(e.message, 'warn'); }
+      if (!dead) { if (/not found/i.test(e.message)) root.innerHTML = `<div class="panel empty"><h2>${esc(key)} 尚未被识别</h2><p><button class="primary" id="wnow">监测 ${esc(key)}</button> <a href="#/apps">返回应用列表</a></p></div>`, $('#wnow', root).onclick = async () => { await post(`/apps/${K}/watch`, { enabled: true }); location.reload(); }; else toast(e.message, 'warn'); }
       return;
     }
     if (!dead) render();
@@ -163,11 +162,9 @@ function mountDetail(root, key) {
     const heroHtml = cur
       ? `${verdictCard(cur.diagnosis, { title: `${cur.target.host} — ${d.session ? '本次会话' : '最近 5 分钟'}` })}<div class="panel" style="margin-top:12px;padding:12px 14px">${pathStrip(cur.diagnosis)}</div>`
       : `<div class="panel verdict"><div class="ico">…</div><div class="grow"><h2>${d.running ? '正在识别游戏服务器…' : '等待应用启动'}</h2>
-         <div class="mute">${d.rule?.enabled ? '自动追踪已开启。当 ' + esc(title) + ' 与服务器交换游戏数据时，TraceMe 将自动追踪并定位网络问题。' : '可启用自动追踪，或手动追踪下方的连接。'}</div>
          ${d.endpoints.some(e => e.role === 'game') ? '<p><button class="primary" id="traceTop">立即追踪可能的游戏服务器</button></p>' : ''}</div></div>`;
     if (setHtml($('#hero', root), heroHtml)) $('#traceTop', root)?.addEventListener('click', () => traceBest());
 
-    $('#srvhint', root).textContent = d.servers.length ? '点击服务器可在上方查看诊断结果' : '';
     setHtml($('#servers', root), d.servers.length ? `<div class="srvcards">${d.servers.map(card).join('')}</div>` : '<div class="empty" style="padding:24px">尚未追踪服务器。</div>');
     for (const s of d.servers) { const c = $(`canvas[data-spark="${s.target.id}"]`, root); if (c) drawSpark(c, s.target.series || []); }
     renderEndpoints(); renderSessions();
@@ -205,7 +202,7 @@ function mountDetail(root, key) {
 
   function renderSessions() {
     const host = $('#sessions', root);
-    if (!d.sessions.length) { setHtml(host, '<div class="empty" style="padding:24px">暂无会话。启用自动追踪后会自动记录。</div>'); return; }
+    if (!d.sessions.length) { setHtml(host, '<div class="empty" style="padding:24px">暂无会话</div>'); return; }
     setHtml(host, `<div class="list">${d.sessions.map(s => {
       const sm = s.summary, live = s.status === 'running';
       return `<div class="item"><span class="t">${fmtTime(s.started, true)}</span><div class="grow"><div>${live ? '<span class="chip warn">进行中</span> ' : sm ? sideChip(sm) + ' ' : ''}${esc(sm?.headline || (live ? '会话进行中…' : s.status === 'interrupted' ? '会话已中断（TraceMe 已重启）' : '暂无诊断结果'))}</div>

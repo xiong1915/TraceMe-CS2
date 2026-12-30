@@ -57,11 +57,11 @@ export function mount(root, id) {
       <div class="tl-wrap" id="tlw"><canvas class="tl main" aria-label="延迟时序图"></canvas><canvas class="tl small jit" aria-label="抖动时序图"></canvas></div>
       <div class="legend"><span><i style="background:var(--graph-line)"></i>均值</span><span><i style="background:var(--graph-band)"></i>最低–最高</span>
         <span><i style="background:var(--graph-loss)"></i>探测丢包</span><span><i style="background:#d97706"></i>路由变化</span><span><i style="background:#dc2626"></i>告警</span><span><i style="background:#2563eb"></i>备注</span>
-        <span class="spacer"></span><span>拖动图表选择时间段 · 双击清除</span></div>
+        <button type="button" class="tm-info" data-tip="拖动选择时间段，双击清除。" aria-label="拖动选择时间段，双击清除。">i</button></div>
     </div>
     <div class="panel" style="margin-top:14px">
       <div class="tabs" id="tabs">
-        <button data-tab="events">事件</button><button data-tab="routes">路由历史</button>
+        <button data-tab="events">事件</button><button data-tab="routes" data-tip="高亮表示与上一条路由不同。负载均衡也可能导致路径变化。">路由历史</button>
         <button data-tab="comments">备注</button><button data-tab="info">参数详情</button>
       </div>
       <div id="tabbody"></div>
@@ -179,7 +179,7 @@ export function mount(root, id) {
     const max = Math.max(20, ...rows.map(h => h.max || 0)) * 1.05;
     const ctx = { max };
     if (sel && selStats && rows.every(h => h.sent === 0)) {
-      $('#tbl', root).innerHTML = `<div class="empty"><h2>此时段没有样本</h2>未记录到数据，时段为 ${fmtTime(sel.from)} 至 ${fmtTime(sel.to)}。请拖选有数据的时段，或 <button class="sm" id="emptyClr">返回实时监测</button>.</div>`;
+      $('#tbl', root).innerHTML = `<div class="empty"><h2>此时段没有样本</h2>${fmtTime(sel.from)} 至 ${fmtTime(sel.to)} <button class="sm" id="emptyClr">返回实时监测</button></div>`;
       $('#emptyClr', root).onclick = () => onSelectRange(null);
       return;
     }
@@ -271,7 +271,7 @@ export function mount(root, id) {
     try {
       if (tab === 'events') {
         const ev = await get(`/events?tid=${id}&limit=100`);
-        host.innerHTML = ev.length ? `<div class="list">${ev.map(e => `<div class="item"><span class="sev ${e.severity}"></span><span class="t">${fmtTime(e.t, true)}</span><span class="grow">${esc(eventText(e))}</span><span class="badge plain">${esc(eventType(e.type))}</span></div>`).join('')}</div>` : '<div class="empty">暂无事件。此处会显示告警、路由变化和错误。</div>';
+        host.innerHTML = ev.length ? `<div class="list">${ev.map(e => `<div class="item"><span class="sev ${e.severity}"></span><span class="t">${fmtTime(e.t, true)}</span><span class="grow">${esc(eventText(e))}</span><span class="badge plain">${esc(eventType(e.type))}</span></div>`).join('')}</div>` : '<div class="empty">暂无事件</div>';
       } else if (tab === 'routes') {
         const from = now() - 7 * 86400e3, paths = await get(`/targets/${id}/routes?from=${from}&to=${now()}`);
         if (!paths.length) { host.innerHTML = '<div class="empty">尚无路由记录。</div>'; return; }
@@ -283,10 +283,10 @@ export function mount(root, id) {
           }).join('');
           return `<div class="item"><span class="t">${fmtTime(p.t, true)}</span><div class="path grow">${chips}</div>${!prev ? '<span class="badge plain">首次出现</span>' : ''}</div>`;
         }).reverse();
-        host.innerHTML = `<div class="list">${items.join('')}</div><div class="mute" style="padding:8px 14px">高亮跳点与上一条路由记录不同（最近 7 天）。按流负载均衡也可能造成路径变化。</div>`;
+        host.innerHTML = `<div class="list">${items.join('')}</div>`;
       } else if (tab === 'comments') {
         const from = now() - 30 * 86400e3, cs = await get(`/targets/${id}/comments?from=${from}&to=${now() + 60e3}`);
-        host.innerHTML = cs.length ? `<div class="list">${cs.slice().reverse().map(c => `<div class="item"><span class="t">${fmtTime(c.t, true)}</span><span class="grow">${esc(c.text)}</span><button class="ghost sm" data-del="${c.id}" aria-label="Delete comment">✕</button></div>`).join('')}</div>` : '<div class="empty">暂无备注。点击“添加备注”可在时间轴上做标记。</div>';
+        host.innerHTML = cs.length ? `<div class="list">${cs.slice().reverse().map(c => `<div class="item"><span class="t">${fmtTime(c.t, true)}</span><span class="grow">${esc(c.text)}</span><button class="ghost sm" data-del="${c.id}" aria-label="Delete comment">✕</button></div>`).join('')}</div>` : '<div class="empty">暂无备注</div>';
         host.onclick = async e => { const b = e.target.closest('[data-del]'); if (b) { await del(`/targets/${id}/comments/${b.dataset.del}`); loadTab(); loadTimeline(); } };
       } else {
         const c = snap.config, kv = (k, v) => `<tr><td class="l mute">${k}</td><td class="l">${v}</td></tr>`;

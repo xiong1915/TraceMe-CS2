@@ -27,7 +27,7 @@ export function mount(root) {
     $('#list', root).innerHTML = items.length ? items.map(e =>
       `<div class="item"><span class="sev ${e.severity}"></span><span class="t">${fmtTime(e.t, true)}</span>
        <span class="grow">${esc(eventText(e))}</span>${e.tid ? `<a href="#/t/${e.tid}" class="badge plain">${esc(name(e.tid))}</a>` : ''}<span class="badge plain">${esc(eventType(e.type))}</span></div>`).join('')
-      : '<div class="empty"><h2>暂无事件</h2>告警、路由变化、CS2 对局提醒及错误会显示在这里。</div>';
+      : '<div class="empty"><h2>暂无事件</h2></div>';
     $('#more', root).hidden = !more;
   }
   const fill = () => { $('#ftid', root).innerHTML = '<option value="">全部目标</option>' + store.targets.map(t => `<option value="${t.id}" ${t.id === tid ? 'selected' : ''}>${esc(t.displayName)}</option>`).join(''); };
