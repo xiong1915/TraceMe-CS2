@@ -45,6 +45,7 @@ public sealed class Cs2MonitorService : IDisposable
     CancellationTokenSource _cts = new();
     Task? _loop;
     int _listenPort = 5055;
+    Action<string, string>? _externalNotifier;
 
     public Cs2Settings Config { get { lock (_gate) return _cfg; } }
     public Cs2GsiListener Gsi => _gsi;
@@ -92,9 +93,10 @@ public sealed class Cs2MonitorService : IDisposable
         return next;
     }
 
-    public void Start(int listenPort, Action onExitRequested)
+    public void Start(int listenPort, Action onExitRequested, bool enableLegacyTray = true, Action<string, string>? externalNotifier = null)
     {
         _listenPort = listenPort;
+        _externalNotifier = externalNotifier;
         // 崩溃恢复：自动收尾上次未闭合的对局
         int recovered = 0;
         try { recovered = _hub.Db.RecoverUnclosedCs2Matches(); } catch { }
@@ -104,7 +106,7 @@ public sealed class Cs2MonitorService : IDisposable
         _recentAnomalies = _hub.Db.QueryCs2Anomalies(limit: 20);
         _loop = Task.Run(() => LoopAsync(_cts.Token));
 
-        if (_cfg.EnableTray && OperatingSystem.IsWindows())
+        if (enableLegacyTray && _cfg.EnableTray && OperatingSystem.IsWindows())
         {
             _tray = new Cs2TrayService(
                 $"http://127.0.0.1:{listenPort}",
@@ -113,6 +115,12 @@ public sealed class Cs2MonitorService : IDisposable
                 () => AppPaths.DataDir);
             _tray.Start();
         }
+    }
+
+    void NotifyBalloon(string title, string text)
+    {
+        if (_externalNotifier != null) _externalNotifier(title, text);
+        else _tray?.ShowBalloon(title, text);
     }
 
     async Task LoopAsync(CancellationToken ct)
@@ -457,7 +465,7 @@ public sealed class Cs2MonitorService : IDisposable
         if (Config.NotifyOnAnomaly && (ev.Severity is "warn" or "critical" || ev.IsManual))
         {
             _hub.Bus.Publish(_activeTargetId, "alert", ev.Severity, $"CS2 {ev.Type}：{ev.Summary}", toast: true);
-            _tray?.ShowBalloon($"CS2 {ev.Type}", ev.Summary);
+            NotifyBalloon($"CS2 {ev.Type}", ev.Summary);
         }
     }
 
@@ -503,7 +511,7 @@ public sealed class Cs2MonitorService : IDisposable
         {
             var msg = $"对局结束（{m.Map ?? "未知地图"} · {m.QualityGrade}），已生成中文诊断报告。";
             _hub.Bus.Publish(null, "info", m.Severity == "bad" ? "warn" : "info", $"CS2 {msg}", toast: true);
-            _tray?.ShowBalloon("CS2 对局报告已生成", msg);
+            NotifyBalloon("CS2 对局报告已生成", msg);
         }
     }
 

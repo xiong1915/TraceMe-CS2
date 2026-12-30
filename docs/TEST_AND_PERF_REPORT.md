@@ -60,8 +60,16 @@
 
 | 交付物 | 路径 | 体积 |
 |---|---|---|
-| EXE 安装包 | `D:\TraceMe-CS2\dist\TraceMe-Setup-1.1.0.exe` | **44.04 MB**（含 `ChineseSimplified.isl` 简体中文向导） |
-| 便携版 ZIP | `D:\TraceMe-CS2\dist\TraceMe-Portable-1.1.0-win-x64.zip` | **60.95 MB**（含 `portable-mode` + `LICENSE` + `THIRD-PARTY-NOTICES.md`） |
+| EXE 安装包 | `D:\TraceMe-CS2\dist\TraceMe-Setup-1.1.0.exe` | **51.73 MB**（含 `ChineseSimplified.isl` 简体中文向导 + WinForms/WebView2 桌面外壳） |
+| 便携版 ZIP | `D:\TraceMe-CS2\dist\TraceMe-Portable-1.1.0-win-x64.zip` | **71.48 MB**（含 `portable-mode` + `LICENSE` + `THIRD-PARTY-NOTICES.md`） |
+
+### 3.1 独立桌面软件版（WinForms + WebView2）实测验证
+- **真实桌面窗口**：启动 `D:\TraceMe\TraceMe.exe` 成功弹出原生窗口（无黑框控制台），`MainWindowHandle=13830824`，标题 `TraceMe — CS2 网络监测`。
+- **快捷方式校验**：`C:\Users\Public\Desktop\TraceMe CS2 网络监测.lnk` 目标为 `D:\TraceMe\TraceMe.exe`（无 `--open` 浏览器参数）。
+- **零 C 盘缓存**：`D:\TraceMe\data\webview2` 与 `D:\TraceMe\data\traceme.db` 均生成在 D 盘，C 盘 `%LOCALAPPDATA%\TraceMe` 未创建（`False`）。
+- **单实例防多开**：重复启动第二个 `TraceMe.exe` 自动唤醒已有窗口并立即退出（`SINGLE_INSTANCE_SECOND_EXITED: True`）。
+- **优雅退出**：通过托盘「完全退出」或 `/api/system/shutdown` 退出 cleanly（`GRACEFUL_EXIT_DONE: True`）。
+- **单元测试**：`dotnet test tests/TraceMe.Tests -c Release`（`net10.0-windows`）**132 / 132 全部通过**。
 
 实测验证：
 1. **默认安装路径验证**：不传 `/DIR` 静默安装 `TraceMe-Setup-1.1.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART`，成功安装至 **`D:\TraceMe`**。

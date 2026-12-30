@@ -1,0 +1,352 @@
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Net.Http;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+using Microsoft.Win32;
+using TraceMe.Services;
+
+namespace TraceMe.Desktop;
+
+/// <summary>
+/// 原生 Windows 桌面软件外壳（WinForms + WebView2）：
+/// - 独立窗口、任务栏图标、无控制台黑框、Windows 11 深色标题栏自适应
+/// - WebView2 缓存固定存放于 D 盘 data\webview2，不污染 C 盘
+/// - 统一系统托盘图标；点 X 最小化到托盘继续后台监测 CS2
+/// </summary>
+public sealed class DesktopMainForm : Form
+{
+    readonly string _baseUrl;
+    readonly Action _onMark;
+    readonly Action _onQuit;
+    readonly Func<string> _getDataDir;
+    readonly NotifyIcon _tray;
+    readonly ContextMenuStrip _trayMenu;
+    readonly WebView2 _web;
+    readonly Label _fallbackLabel;
+    readonly Icon _appIcon;
+
+    bool _allowClose;
+    bool _shownHideTip;
+
+    const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    public DesktopMainForm(string baseUrl, Action onMark, Action onQuit, Func<string> getDataDir)
+    {
+        _baseUrl = baseUrl.TrimEnd('/');
+        _onMark = onMark;
+        _onQuit = onQuit;
+        _getDataDir = getDataDir;
+
+        _appIcon = CreateAppIcon();
+
+        Text = "TraceMe — CS2 完美平台网络监测";
+        Icon = _appIcon;
+        StartPosition = FormStartPosition.CenterScreen;
+        Size = new Size(1380, 860);
+        MinimumSize = new Size(960, 620);
+        BackColor = IsDarkMode() ? Color.FromArgb(14, 19, 26) : Color.FromArgb(244, 246, 249);
+
+        _web = new WebView2
+        {
+            Dock = DockStyle.Fill,
+            DefaultBackgroundColor = BackColor
+        };
+        _fallbackLabel = new Label
+        {
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleCenter,
+            Visible = false,
+            ForeColor = IsDarkMode() ? Color.FromArgb(231, 235, 241) : Color.FromArgb(24, 32, 44),
+            Font = new Font("Microsoft YaHei UI", 11f),
+            Text = "正在初始化桌面界面…"
+        };
+        Controls.Add(_web);
+        Controls.Add(_fallbackLabel);
+
+        // 统一系统托盘菜单
+        _trayMenu = new ContextMenuStrip();
+        _trayMenu.Items.Add("显示主窗口", null, (_, _) => ShowAndActivate());
+        _trayMenu.Items.Add("CS2 实时监测", null, (_, _) => { ShowAndActivate(); NavigateTo("/#/cs2"); });
+        _trayMenu.Items.Add("立即标记卡顿 (F8)", null, (_, _) => _onMark());
+        _trayMenu.Items.Add("在浏览器中打开", null, (_, _) => OpenInBrowser(_baseUrl + "/#/cs2"));
+        _trayMenu.Items.Add("打开数据目录", null, (_, _) => OpenDataDir());
+        _trayMenu.Items.Add(new ToolStripSeparator());
+        _trayMenu.Items.Add("完全退出 TraceMe", null, (_, _) => _onQuit());
+
+        _tray = new NotifyIcon
+        {
+            Icon = _appIcon,
+            Text = "TraceMe CS2 网络监测",
+            ContextMenuStrip = _trayMenu,
+            Visible = true
+        };
+        _tray.DoubleClick += (_, _) => ShowAndActivate();
+        _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowAndActivate(); };
+
+        Load += async (_, _) =>
+        {
+            ApplyDarkTitleBar();
+            await InitializeWebViewAsync();
+        };
+    }
+
+    void ApplyDarkTitleBar()
+    {
+        try
+        {
+            if (Environment.OSVersion.Version.Major >= 10)
+            {
+                int useDark = IsDarkMode() ? 1 : 0;
+                DwmSetWindowAttribute(Handle, DWMWA_USE_IMMERSIVE_DARK_MODE, ref useDark, sizeof(int));
+            }
+        }
+        catch { }
+    }
+
+    static bool IsDarkMode()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            if (key?.GetValue("AppsUseLightTheme") is int v) return v == 0;
+        }
+        catch { }
+        return false;
+    }
+
+    async Task InitializeWebViewAsync()
+    {
+        try
+        {
+            var userDataDir = Path.Combine(_getDataDir(), "webview2");
+            Directory.CreateDirectory(userDataDir);
+
+            var env = await CoreWebView2Environment.CreateAsync(userDataFolder: userDataDir);
+            await _web.EnsureCoreWebView2Async(env);
+
+            var core = _web.CoreWebView2;
+            core.Settings.IsStatusBarEnabled = false;
+            core.Settings.AreDefaultContextMenusEnabled = true;
+            core.Settings.IsZoomControlEnabled = true;
+            core.Settings.AreDevToolsEnabled = false;
+
+            // 外链与 _blank 报告页面交由系统默认浏览器打开，避免丢失主窗口
+            core.NewWindowRequested += (_, e) =>
+            {
+                e.Handled = true;
+                if (!string.IsNullOrWhiteSpace(e.Uri))
+                    OpenInBrowser(e.Uri);
+            };
+
+            core.DocumentTitleChanged += (_, _) =>
+            {
+                if (!string.IsNullOrWhiteSpace(core.DocumentTitle))
+                    Text = core.DocumentTitle.Contains("TraceMe") ? core.DocumentTitle : $"{core.DocumentTitle} — TraceMe";
+            };
+
+            core.Navigate(_baseUrl + "/#/cs2");
+        }
+        catch (Exception ex)
+        {
+            _web.Visible = false;
+            _fallbackLabel.Visible = true;
+            _fallbackLabel.Text =
+                "未能启动内置桌面渲染组件（WebView2），已自动在系统浏览器中打开界面。\r\n" +
+                $"原因：{ex.Message}\r\n\r\n" +
+                $"本地地址：{_baseUrl}/#/cs2";
+            OpenInBrowser(_baseUrl + "/#/cs2");
+        }
+    }
+
+    void NavigateTo(string path)
+    {
+        try
+        {
+            if (_web.CoreWebView2 != null)
+                _web.CoreWebView2.Navigate(_baseUrl + path);
+            else
+                OpenInBrowser(_baseUrl + path);
+        }
+        catch { }
+    }
+
+    void OpenDataDir()
+    {
+        try
+        {
+            var dir = _getDataDir();
+            Directory.CreateDirectory(dir);
+            Process.Start(new ProcessStartInfo("explorer.exe", dir) { UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    static void OpenInBrowser(string url)
+    {
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+    }
+
+    public void ShowAndActivate()
+    {
+        if (IsDisposed) return;
+        if (InvokeRequired) { try { BeginInvoke(ShowAndActivate); } catch { } return; }
+        Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+        BringToFront();
+    }
+
+    public void ShowBalloon(string title, string text)
+    {
+        if (IsDisposed) return;
+        if (InvokeRequired) { try { BeginInvoke(() => ShowBalloon(title, text)); } catch { } return; }
+        try
+        {
+            _tray.ShowBalloonTip(4000,
+                string.IsNullOrWhiteSpace(title) ? "TraceMe" : title,
+                string.IsNullOrWhiteSpace(text) ? "" : text,
+                ToolTipIcon.Info);
+        }
+        catch { }
+    }
+
+    public void ForceExit()
+    {
+        if (IsDisposed) return;
+        if (InvokeRequired) { try { BeginInvoke(ForceExit); } catch { } return; }
+        _allowClose = true;
+        _tray.Visible = false;
+        Close();
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (!_allowClose && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            Hide();
+            if (!_shownHideTip)
+            {
+                _shownHideTip = true;
+                ShowBalloon("TraceMe 正在后台监测", "已最小化到右下角系统托盘继续记录网络数据，右键托盘可完全退出。");
+            }
+            return;
+        }
+        _tray.Visible = false;
+        base.OnFormClosing(e);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _tray.Dispose();
+            _trayMenu.Dispose();
+            _web.Dispose();
+            _appIcon.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern bool DestroyIcon(IntPtr hIcon);
+
+    static Icon CreateAppIcon()
+    {
+        using var bmp = new Bitmap(64, 64);
+        using var g = Graphics.FromImage(bmp);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(Color.Transparent);
+
+        using var bgPath = RoundedRect(new Rectangle(2, 2, 60, 60), 14);
+        using var bgBrush = new SolidBrush(Color.FromArgb(37, 99, 235));
+        g.FillPath(bgBrush, bgPath);
+
+        using var pen = new Pen(Color.White, 6f)
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round,
+            LineJoin = LineJoin.Round
+        };
+        g.DrawLines(pen, new[]
+        {
+            new PointF(10, 42),
+            new PointF(22, 26),
+            new PointF(32, 36),
+            new PointF(42, 18),
+            new PointF(54, 32)
+        });
+
+        var hIcon = bmp.GetHicon();
+        try { return (Icon)Icon.FromHandle(hIcon).Clone(); }
+        finally { DestroyIcon(hIcon); }
+    }
+
+    static GraphicsPath RoundedRect(Rectangle bounds, int radius)
+    {
+        int d = radius * 2;
+        var path = new GraphicsPath();
+        path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
+        path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
+        path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
+        path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+}
+
+/// <summary>单实例检测与唤醒已有桌面窗口。</summary>
+public static class DesktopRunner
+{
+    public static Mutex? TryAcquireSingleInstance(int port)
+    {
+        bool created;
+        var mutex = new Mutex(true, @"Local\TraceMe_CS2_Desktop_SingleInstance", out created);
+        if (created) return mutex;
+
+        mutex.Dispose();
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{port}/api/desktop/show");
+            req.Headers.Add("X-TraceMe", "1");
+            http.Send(req);
+        }
+        catch { }
+        return null;
+    }
+
+    public static (DesktopMainForm form, Thread thread) StartShell(
+        string baseUrl,
+        Action onMark,
+        Action onQuit,
+        Func<string> getDataDir)
+    {
+        DesktopMainForm? created = null;
+        var ready = new ManualResetEventSlim(false);
+        var thread = new Thread(() =>
+        {
+            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            created = new DesktopMainForm(baseUrl, onMark, onQuit, getDataDir);
+            ready.Set();
+            Application.Run(created);
+        })
+        {
+            IsBackground = false,
+            Name = "traceme-desktop-ui"
+        };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        ready.Wait();
+        return (created!, thread);
+    }
+}

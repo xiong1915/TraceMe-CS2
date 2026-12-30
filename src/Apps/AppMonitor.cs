@@ -79,7 +79,7 @@ public sealed class AppMonitor : IDisposable
     readonly EtwNetSource _etw;
     readonly object _gate = new();
     readonly Dictionary<string, RuleState> _states = new();
-    Timer? _timer;
+    System.Threading.Timer? _timer;
     DateTime _lastEtwTry = DateTime.MinValue, _lastPurge = DateTime.UtcNow;
     int _ticking;
 
@@ -101,7 +101,7 @@ public sealed class AppMonitor : IDisposable
             _hub.Db.SaveSession(s);
         }
         TryStartCapture();
-        _timer = new Timer(_ => Tick(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2));
+        _timer = new System.Threading.Timer(_ => Tick(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2));
     }
 
     void TryStartCapture()

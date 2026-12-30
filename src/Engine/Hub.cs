@@ -143,7 +143,7 @@ public sealed class Hub : IDisposable
     public DiagnosisService Diagnosis { get; }
     public AppMonitor Apps { get; }
     public Cs2MonitorService Cs2 { get; }
-    readonly Timer _purge;
+    readonly System.Threading.Timer _purge;
 
     public Hub(string dbPath)
     {
@@ -158,7 +158,7 @@ public sealed class Hub : IDisposable
         Diagnosis = new DiagnosisService(this);
         Apps = new AppMonitor(this);
         Cs2 = new Cs2MonitorService(this);
-        _purge = new Timer(_ =>
+        _purge = new System.Threading.Timer(_ =>
         {
             try
             {

@@ -43,8 +43,8 @@ Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\TraceMe CS2 网络监测"; Filename: "{app}\TraceMe.exe"; Parameters: "--open"; WorkingDir: "{app}"; Comment: "启动 TraceMe CS2 网络监测"
-Name: "{autodesktop}\TraceMe CS2 网络监测"; Filename: "{app}\TraceMe.exe"; Parameters: "--open"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autoprograms}\TraceMe CS2 网络监测"; Filename: "{app}\TraceMe.exe"; WorkingDir: "{app}"; Comment: "启动 TraceMe CS2 网络监测桌面客户端"
+Name: "{autodesktop}\TraceMe CS2 网络监测"; Filename: "{app}\TraceMe.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Registry]
 ; UDP/TCP 逐跳探测与 ETW 实时捕获需要管理员权限
@@ -52,7 +52,7 @@ Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags
   ValueName: "{app}\TraceMe.exe"; ValueData: "~ RUNASADMIN"; Flags: uninsdeletevalue
 
 [Run]
-Filename: "{app}\TraceMe.exe"; Parameters: "--open"; WorkingDir: "{app}"; Description: "立即启动 TraceMe"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\TraceMe.exe"; WorkingDir: "{app}"; Description: "立即启动 TraceMe 桌面客户端"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 Type: files; Name: "{app}\data-path.json"
