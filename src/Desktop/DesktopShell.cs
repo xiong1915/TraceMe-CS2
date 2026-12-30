@@ -29,6 +29,30 @@ public sealed class DesktopMainForm : Form
     readonly Label _fallbackLabel;
     readonly Icon _appIcon;
 
+    const int MarkKey = 0x541;
+    bool _registered, _suspending;
+    [DllImport("user32.dll")]
+    static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
+    [DllImport("user32.dll")]
+    static extern bool UnregisterHotKey(IntPtr window, int id);
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x0312 && m.WParam == MarkKey && _registered)
+        {
+            _onMark();
+            return;
+        }
+        base.WndProc(ref m);
+    }
+
+    protected override void OnHandleDestroyed(EventArgs e)
+    {
+        if (_registered) UnregisterHotKey(Handle, MarkKey);
+        _registered = false;
+        base.OnHandleDestroyed(e);
+    }
+
     bool _allowClose;
     bool _shownHideTip;
 
@@ -90,11 +114,49 @@ public sealed class DesktopMainForm : Form
         _tray.DoubleClick += (_, _) => ShowAndActivate();
         _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowAndActivate(); };
 
+        var hotkey = new ToolStripMenuItem("本次运行启用全局 F8");
+        hotkey.Click += (_, _) =>
+        {
+            if (_registered) _registered = !UnregisterHotKey(Handle, MarkKey);
+            else if (!(_registered = RegisterHotKey(Handle, MarkKey, 0x4000, (uint)Keys.F8)))
+                ShowBalloon("无法启用全局 F8", "快捷键可能已被占用，仍可使用托盘打点。");
+            hotkey.Checked = _registered;
+        };
+        _trayMenu.Items.Insert(3, hotkey);
+
+        VisibleChanged += (_, _) => UpdateWebActivity();
+        Resize += (_, _) => UpdateWebActivity();
         Load += async (_, _) =>
         {
             ApplyDarkTitleBar();
             await InitializeWebViewAsync();
         };
+    }
+
+    // Only suspend the embedded page. ETW, GSI and storage run in the host.
+    async void UpdateWebActivity()
+    {
+        if (Disposing || IsDisposed || _web.IsDisposed) return;
+        try
+        {
+            if (_web.CoreWebView2 is not { } core) return;
+            bool active = Visible && WindowState != FormWindowState.Minimized;
+            _web.Visible = active;
+            if (active)
+            {
+                core.Resume();
+                return;
+            }
+            if (_suspending || core.IsSuspended) return;
+            _suspending = true;
+            try
+            {
+                await core.TrySuspendAsync();
+                if (!IsDisposed && Visible && WindowState != FormWindowState.Minimized) core.Resume();
+            }
+            finally { _suspending = false; }
+        }
+        catch (Exception e) { Debug.WriteLine(e.Message); }
     }
 
     void ApplyDarkTitleBar()
@@ -151,6 +213,7 @@ public sealed class DesktopMainForm : Form
                     Text = core.DocumentTitle.Contains("TraceMe") ? core.DocumentTitle : $"{core.DocumentTitle} — TraceMe";
             };
 
+            core.NavigationCompleted += (_, _) => UpdateWebActivity();
             core.Navigate(_baseUrl + "/#/cs2");
         }
         catch (Exception ex)

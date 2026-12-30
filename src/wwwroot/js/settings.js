@@ -137,7 +137,7 @@ export function mount(root) {
           <div class="panel"><div class="bd col">
             <div class="fgrid">
               <label class="f">CS2 对局保留天数<input id="cs2RetDays" type="number" min="1" max="3650" value="${cs2.retentionDays}"></label>
-              <label class="f">数据目录空间上限 (MB)<input id="cs2MaxMb" type="number" min="100" max="50000" value="${cs2.maxStorageMb}"></label>
+              <label class="f">已归档对局及自动报告上限 (MB)<input id="cs2MaxMb" type="number" min="100" max="50000" value="${cs2.maxStorageMb}"></label>
               <label class="f">通用探测历史保留 (天)<input name="retentionDays" type="number" min="1" max="3650" value="${s.retentionDays}"></label>
             </div>
             <div class="row">

@@ -25,8 +25,21 @@ public sealed class Cs2MonitorService : IDisposable
     readonly Cs2PcapHelper _pcap = new();
     Cs2TrayService? _tray;
 
+    struct Mean
+    {
+        double _sum;
+        int _count;
+        public void Add(double? value)
+        {
+            if (value is double v) { _sum += v; _count++; }
+        }
+        public readonly double? Value => _count == 0 ? null : Math.Round(_sum / _count, 2);
+    }
+    Mean _probeLoss, _gameLoss, _jitter, _gameJitter, _iatJitter;
+
     string? _cs2Dir;
     string? _activeTargetId;
+    string? _lastMatchTargetId;
     Cs2CandidateEndpoint? _primary;
     List<Cs2CandidateEndpoint> _candidates = new();
     bool _endpointUncertain = true;
@@ -36,7 +49,7 @@ public sealed class Cs2MonitorService : IDisposable
     Cs2RouteSnapshot? _latestRoute;
     List<Cs2AnomalyEvent> _recentAnomalies = new();
     readonly List<double> _matchRtts = new();
-    string? _lastRouteSignature;
+    bool _targetsChecked;
     long _lastCheckpointAt;
     long _lastRouteSnapshotAt;
     bool _idleMode = true;
@@ -127,17 +140,20 @@ public sealed class Cs2MonitorService : IDisposable
     {
         while (!ct.IsCancellationRequested)
         {
+            long started = Environment.TickCount64;
             int delayMs = _cfg.IdlePollMs;
             try
             {
                 if (_cfg.Enabled)
                 {
                     await TickAsync(ct);
-                    delayMs = _idleMode ? _cfg.IdlePollMs : _cfg.SampleIntervalMs;
+                    delayMs = _idleMode ? _cfg.IdlePollMs :
+                        (int)Math.Max(1, _cfg.SampleIntervalMs - (Environment.TickCount64 - started));
                 }
                 else
                 {
-                    _idleMode = true;
+                    _sm.ForceClose(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), "监测已停用");
+                    EnterIdle();
                     delayMs = 5000;
                 }
             }
@@ -163,11 +179,10 @@ public sealed class Cs2MonitorService : IDisposable
         bool gsiFresh = gsi != null && now - gsi.ReceivedAt <= 30_000;
 
         // 若无 cs2.exe 运行且无活跃对局且无近期 GSI -> 保持低频闲置态
-        if (!running && !gsiFresh && _sm.ActiveMatch == null)
+        if (!running && !gsiFresh)
         {
-            _idleMode = true;
-            _primary = null;
-            _candidates.Clear();
+            _sm.Step(now, false, null, null, cfg, false);
+            EnterIdle();
             return;
         }
         _idleMode = false;
@@ -175,7 +190,8 @@ public sealed class Cs2MonitorService : IDisposable
         // 2) 可选控制台日志只读 tail
         string? logPath = Cs2ConsoleLogTailer.ResolveDefaultPath(_cs2Dir, cfg.CustomConsoleLogPath);
         if (cfg.ReadConsoleLog) _logTailer.Poll(logPath, now);
-        var logTel = _logTailer.Latest;
+        else _logTailer.ResetTelemetry();
+        var logTel = _logTailer.TakeSample(now);
         bool logFresh = logTel != null && now - logTel.UpdatedAt <= 30_000;
 
         // 3) 端点分类（从 Hub.Apps.Flows 复用 ETW 实时数据）
@@ -200,13 +216,19 @@ public sealed class Cs2MonitorService : IDisposable
         _sm.Step(now, running || gsiFresh, cls.Primary, gsi, cfg, gsiFresh);
 
         // 5) 确保为主选端点维护一个 TraceMe TargetRunner（用于持续逐跳追踪）
-        if (cls.Primary != null && cls.Primary.Active)
+        if (_sm.ActiveMatch != null && cls.Primary != null && cls.Primary.Active)
+        {
             EnsureTargetForEndpoint(cls.Primary, cfg);
+            _lastMatchTargetId = _activeTargetId;
+        }
+        else if (_activeTargetId != null || !_targetsChecked)
+            PauseOwnedTargets();
 
         // 6) 本地网关 / 参考节点 / 网卡错误采集
         var local = await _localProbe.SampleAsync(cfg.ProbeGateway, cfg.ReferenceHost, ct);
 
         // 7) 构造 1Hz 全维采样帧（严格区分各类指标，严禁伪造/混淆）
+        ct.ThrowIfCancellationRequested();
         var target = _activeTargetId != null ? _hub.Targets.Get(_activeTargetId) : null;
         var destHop = target?.DestinationHop();
         double? probeRtt = null, probeJitter = null, probeLoss = null;
@@ -226,16 +248,18 @@ public sealed class Cs2MonitorService : IDisposable
         }
 
         bool routeChanged = false;
-        Cs2RouteSnapshot? snap = null;
         if (target != null)
         {
-            snap = BuildRouteSnapshot(target, _sm.ActiveMatch?.Id, now, "periodic");
-            string sig = string.Join("|", snap.Hops.Select(h => $"{h.Hop}:{h.Ip ?? "*"}"));
-            if (_lastRouteSignature != null && _lastRouteSignature != sig) routeChanged = true;
-            if (routeChanged || _lastRouteSnapshotAt == 0 || now - _lastRouteSnapshotAt >= 60_000)
+            var hops = target.VisibleHops();
+            if (_latestRoute is { } prior)
             {
-                snap.Reason = routeChanged ? "route_changed" : "periodic";
-                _lastRouteSignature = sig;
+                routeChanged = prior.ServerIp != target.Config.Host || hops.Count != prior.Hops.Count;
+                for (int i = 0; !routeChanged && i < hops.Count; i++)
+                    routeChanged = hops[i].Hop != prior.Hops[i].Hop || hops[i].Address != prior.Hops[i].Ip;
+            }
+            if (routeChanged || _latestRoute == null || now - _lastRouteSnapshotAt >= 60_000)
+            {
+                var snap = BuildRouteSnapshot(target, _sm.ActiveMatch?.Id, now, routeChanged ? "route_changed" : "periodic");
                 _lastRouteSnapshotAt = now;
                 _latestRoute = snap;
                 if (_sm.ActiveMatch != null && snap.Hops.Count > 0)
@@ -295,7 +319,19 @@ public sealed class Cs2MonitorService : IDisposable
             _hub.Db.SaveCs2Sample(match.Id, sample);
             match.SampleCount++;
             if (sample.ProbeRttMs is double r) _matchRtts.Add(r);
-            if (sample.GameReportedLossPct.HasValue) match.HasConsoleLogData = true;
+            if (sample.ProbeStatus == "ok") _probeLoss.Add(sample.ProbeLossPct);
+            _gameLoss.Add(sample.GameReportedLossPct);
+            _jitter.Add(sample.ProbeJitterMs);
+            _gameJitter.Add(sample.GameReportedJitterMs);
+            _iatJitter.Add(sample.UdpIatJitterMs);
+            match.ProbeStatus = sample.ProbeStatus;
+            if (sample.GameReportedLossPct is double loss)
+            {
+                match.HasConsoleLogData = true;
+                match.MaxGameLossPct = Math.Max(match.MaxGameLossPct ?? loss, loss);
+            }
+            if (sample.TickMissCount is int ticks) match.TotalTickMiss = (match.TotalTickMiss ?? 0) + ticks;
+            if (sample.CommandDropCount is int drops) match.TotalCmdDrop = (match.TotalCmdDrop ?? 0) + drops;
             if (sample.UdpIatAnomalyCount > 0) match.UdpIatAnomalyCount += sample.UdpIatAnomalyCount.Value;
             if (now - _lastCheckpointAt >= 10_000)
             {
@@ -344,7 +380,7 @@ public sealed class Cs2MonitorService : IDisposable
             _ring,
             () => _logTailer.GetRecentLines(60),
             () => _latestRoute,
-            a => DiagnoseAnomaly(a, target, _logTailer.Latest != null));
+            a => DiagnoseAnomaly(a, target, Config.ReadConsoleLog && _logTailer.Fresh(now)?.GameReportedLossPct != null));
         _hub.Bus.Publish(_activeTargetId, "info", "warn", $"CS2 手动打点：{ev.UserNote}", toast: true);
         return ev;
     }
@@ -366,21 +402,60 @@ public sealed class Cs2MonitorService : IDisposable
             hasGameLog);
     }
 
+    void EnterIdle()
+    {
+        if (!_targetsChecked || _activeTargetId != null) PauseOwnedTargets();
+        if (_idleMode) return;
+        _idleMode = true;
+        _localProbe.Reset();
+        _logTailer.ResetTelemetry();
+        lock (_gate)
+        {
+            _primary = null;
+            _candidates = new();
+            _latestSample = null;
+            _latestDiag = null;
+            _latestRoute = null;
+        }
+    }
+
+    static bool Owned(TargetConfig c) =>
+        c.Auto && c.AppKey == Cs2EndpointClassifier.ProcessKey && c.Group == "CS2 完美平台";
+
+    void PauseOwnedTargets(string? keep = null)
+    {
+        foreach (var t in _hub.Targets.All())
+        {
+            if (!Owned(t.Config) || t.Id == keep || t.Config.Paused) continue;
+            t.Pause(true);
+            _hub.Targets.Persist(t);
+        }
+        _activeTargetId = keep;
+        _targetsChecked = true;
+    }
+
     void EnsureTargetForEndpoint(Cs2CandidateEndpoint ep, Cs2Settings cfg)
     {
         var cur = _activeTargetId != null ? _hub.Targets.Get(_activeTargetId) : null;
-        if (cur != null && cur.Config.Host == ep.Ip && !cur.Config.Paused) return;
-
-        var existing = _hub.Targets.All().FirstOrDefault(t => t.Config.AppKey == Cs2EndpointClassifier.ProcessKey && t.Config.Host == ep.Ip);
+        var existing = cur != null && Owned(cur.Config) && cur.Config.Host == ep.Ip ? cur :
+            _hub.Targets.All().FirstOrDefault(t => Owned(t.Config) && t.Config.Host == ep.Ip);
+        if (existing != cur || !_targetsChecked || existing == null) PauseOwnedTargets(existing?.Id);
+        int port = cfg.TraceMethod == "icmp" ? 0 : ep.Port;
         if (existing != null)
         {
+            var prev = existing.Config;
+            if (prev.Method != cfg.TraceMethod || prev.Port != port || prev.IntervalMs != cfg.SampleIntervalMs)
+            {
+                var updated = prev.Clone();
+                updated.Method = cfg.TraceMethod;
+                updated.Port = port;
+                updated.IntervalMs = cfg.SampleIntervalMs;
+                _hub.Targets.Update(existing.Id, updated);
+            }
             if (existing.Config.Paused) { existing.Pause(false); _hub.Targets.Persist(existing); }
             _activeTargetId = existing.Id;
             return;
         }
-
-        // 暂停旧 CS2 自动目标避免累积大量探测
-        if (cur != null && cur.Config.Auto) { cur.Pause(true); _hub.Targets.Persist(cur); }
 
         var label = ep.IsSdr ? $"CS2 SDR 中继 → {ep.Ip}" : $"CS2 直连 → {ep.Ip}";
         var tcfg = new TargetConfig
@@ -389,7 +464,7 @@ public sealed class Cs2MonitorService : IDisposable
             Name = label,
             Group = "CS2 完美平台",
             Method = cfg.TraceMethod,
-            Port = cfg.TraceMethod == "icmp" ? 0 : ep.Port,
+            Port = port,
             IntervalMs = cfg.SampleIntervalMs,
             AppKey = Cs2EndpointClassifier.ProcessKey,
             Auto = true
@@ -420,7 +495,7 @@ public sealed class Cs2MonitorService : IDisposable
                 Region = region,
                 AvgMs = st.Avg is double a ? Math.Round(a, 1) : null,
                 LastMs = st.Last is double l ? Math.Round(l, 1) : null,
-                LossPct = Math.Round(st.LossPct, 1),
+                LossPct = st.Recv == 0 ? null : Math.Round(st.LossPct, 1),
                 Status = st.Recv == 0 ? "no_response" : st.LossPct >= 5 ? "bad" : st.LossPct >= 1 ? "warn" : "ok"
             });
         }
@@ -429,8 +504,11 @@ public sealed class Cs2MonitorService : IDisposable
 
     void HandleMatchStarted(Cs2MatchRecord m)
     {
+        _lastMatchTargetId = null;
         _matchRtts.Clear();
-        _lastRouteSignature = null;
+        _probeLoss = _gameLoss = _jitter = _gameJitter = _iatJitter = default;
+        _lastCheckpointAt = 0;
+        _latestRoute = null;
         _lastRouteSnapshotAt = 0;
         _hub.Db.SaveCs2Match(m);
         _hub.Bus.Publish(_activeTargetId, "info", "info", $"CS2：开始记录新对局 {m.Map ?? ""} {m.ServerIp ?? ""}".Trim(), toast: true);
@@ -471,7 +549,7 @@ public sealed class Cs2MonitorService : IDisposable
 
     void HandleMatchEnded(Cs2MatchRecord m)
     {
-        var target = _activeTargetId != null ? _hub.Targets.Get(_activeTargetId) : null;
+        var target = _lastMatchTargetId != null ? _hub.Targets.Get(_lastMatchTargetId) : null;
         _detector.FlushPending(m.Ended ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Config, _ring,
             () => _logTailer.GetRecentLines(40), () => _latestRoute, a => DiagnoseAnomaly(a, target, m.HasConsoleLogData));
 
@@ -505,7 +583,7 @@ public sealed class Cs2MonitorService : IDisposable
         _hub.Db.SaveCs2Match(m);
 
         // 退出对局后暂停自动探测避免空耗带宽
-        if (target != null && target.Config.Auto) { target.Pause(true); _hub.Targets.Persist(target); }
+        if (target != null && Owned(target.Config) && !target.Config.Paused) { target.Pause(true); _hub.Targets.Persist(target); }
 
         if (Config.NotifyOnMatchEnd)
         {
@@ -517,11 +595,9 @@ public sealed class Cs2MonitorService : IDisposable
 
     void RefreshMatchAggregates(Cs2MatchRecord m, TargetRunner? target)
     {
-        var samples = _hub.Db.GetCs2MatchSamples(m.Id);
-        if (samples.Count == 0) return;
-        m.SampleCount = samples.Count;
-
-        var rtts = samples.Where(x => x.ProbeRttMs.HasValue).Select(x => x.ProbeRttMs!.Value).OrderBy(x => x).ToList();
+        if (m.SampleCount == 0) return;
+        var rtts = _matchRtts;
+        rtts.Sort();
         if (rtts.Count > 0)
         {
             m.AvgRttMs = Math.Round(rtts.Average(), 2);
@@ -531,27 +607,12 @@ public sealed class Cs2MonitorService : IDisposable
             m.P99RttMs = Math.Round(Percentile(rtts, 0.99), 2);
         }
 
-        m.ProbeStatus = target?.DestinationProbeStatus() ?? samples.LastOrDefault()?.ProbeStatus ?? "unknown";
-        var okLoss = samples.Where(x => x.ProbeStatus == "ok" && x.ProbeLossPct.HasValue).Select(x => x.ProbeLossPct!.Value).ToList();
-        if (okLoss.Count > 0) m.AvgProbeLossPct = Math.Round(okLoss.Average(), 2);
-
-        var gameLoss = samples.Where(x => x.GameReportedLossPct.HasValue).Select(x => x.GameReportedLossPct!.Value).ToList();
-        if (gameLoss.Count > 0)
-        {
-            m.AvgGameLossPct = Math.Round(gameLoss.Average(), 2);
-            m.MaxGameLossPct = Math.Round(gameLoss.Max(), 2);
-            m.HasConsoleLogData = true;
-        }
-        var jits = samples.Where(x => x.ProbeJitterMs.HasValue).Select(x => x.ProbeJitterMs!.Value).ToList();
-        if (jits.Count > 0) m.AvgJitterMs = Math.Round(jits.Average(), 2);
-        var gjits = samples.Where(x => x.GameReportedJitterMs.HasValue).Select(x => x.GameReportedJitterMs!.Value).ToList();
-        if (gjits.Count > 0) m.AvgGameJitterMs = Math.Round(gjits.Average(), 2);
-        var tickMiss = samples.Where(x => x.TickMissCount.HasValue).Select(x => x.TickMissCount!.Value).ToList();
-        if (tickMiss.Count > 0) m.TotalTickMiss = tickMiss.Sum();
-        var cmdDrop = samples.Where(x => x.CommandDropCount.HasValue).Select(x => x.CommandDropCount!.Value).ToList();
-        if (cmdDrop.Count > 0) m.TotalCmdDrop = cmdDrop.Sum();
-        var iatJit = samples.Where(x => x.UdpIatJitterMs.HasValue).Select(x => x.UdpIatJitterMs!.Value).ToList();
-        if (iatJit.Count > 0) m.AvgUdpIatJitterMs = Math.Round(iatJit.Average(), 2);
+        m.ProbeStatus = target?.DestinationProbeStatus() ?? m.ProbeStatus;
+        m.AvgProbeLossPct = _probeLoss.Value;
+        m.AvgGameLossPct = _gameLoss.Value;
+        m.AvgJitterMs = _jitter.Value;
+        m.AvgGameJitterMs = _gameJitter.Value;
+        m.AvgUdpIatJitterMs = _iatJitter.Value;
 
         double hours = Math.Max(0.1, m.DurationMs / 3_600_000.0);
         var effLoss = m.AvgGameLossPct ?? (m.ProbeStatus == "icmp_restricted" ? null : m.AvgProbeLossPct);
@@ -583,10 +644,10 @@ public sealed class Cs2MonitorService : IDisposable
 
         var logPath = Cs2ConsoleLogTailer.ResolveDefaultPath(_cs2Dir, Config.CustomConsoleLogPath);
         bool logExists = logPath != null && File.Exists(logPath);
-        var logLatest = _logTailer.Latest;
+        var logLatest = logExists && Config.ReadConsoleLog ? _logTailer.Fresh(now) : null;
         bool gameTelOk = logLatest != null && (logLatest.GameReportedLossPct.HasValue || logLatest.TickMissCount.HasValue || logLatest.CommandDropCount.HasValue);
 
-        string level = !elevated || !etw ? "D" : (gsiInstalled || gsiActive) && logExists ? "A" : (gsiInstalled || gsiActive) ? "B" : "C";
+        string level = !elevated || !etw ? "D" : (gsiInstalled || gsiActive) && gameTelOk ? "A" : (gsiInstalled || gsiActive) ? "B" : "C";
         return new Cs2DataSourceStatus
         {
             Level = level,
@@ -598,7 +659,7 @@ public sealed class Cs2MonitorService : IDisposable
             GsiLastEventAt = gsiLatest?.ReceivedAt,
             GsiConfigPath = gsiCfgPath,
             ConsoleLogAvailable = logExists,
-            ConsoleLogActive = logExists && Config.ReadConsoleLog,
+            ConsoleLogActive = logExists && Config.ReadConsoleLog && !_idleMode && _logTailer.FileExists,
             ConsoleLogPath = logPath,
             ConsoleLogNote = logExists ? "检测到 console.log（纯只读追踪）" : "未检测到 console.log（可选：自行在 Steam 启动选项添加 -condebug）",
             GameTelemetryAvailable = gameTelOk,
@@ -672,8 +733,8 @@ public sealed class Cs2MonitorService : IDisposable
 
     public object CleanupStorage(int? retentionDays)
     {
-        int days = retentionDays ?? Config.RetentionDays;
-        int removedMatches = _hub.Db.PurgeCs2ByDays(days);
+        int days = Math.Clamp(retentionDays ?? Config.RetentionDays, 1, 3650);
+        int removedMatches = _hub.Db.PurgeCs2ByDays(days, AppPaths.ReportsDir);
         int removedSamples = _hub.Db.Purge(_hub.Settings.Current.RetentionDays);
         int removedByQuota = EnforceMaxStorageQuota(Config.MaxStorageMb);
         _hub.Db.Vacuum();
@@ -683,33 +744,7 @@ public sealed class Cs2MonitorService : IDisposable
     int EnforceMaxStorageQuota(int maxMb)
     {
         long maxBytes = Math.Max(100, maxMb) * 1024L * 1024L;
-        long GetTotalBytes()
-        {
-            try
-            {
-                return Directory.Exists(AppPaths.DataDir)
-                    ? new DirectoryInfo(AppPaths.DataDir).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length)
-                    : 0;
-            }
-            catch { return 0; }
-        }
-        int removed = 0;
-        if (GetTotalBytes() <= maxBytes) return 0;
-        var oldest = _hub.Db.QueryCs2Matches(limit: 500)
-            .Where(m => m.Status != "active")
-            .OrderBy(m => m.Started)
-            .ToList();
-        foreach (var m in oldest)
-        {
-            if (GetTotalBytes() <= maxBytes) break;
-            if (_hub.Db.DeleteCs2Match(m.Id))
-            {
-                removed++;
-                if (!string.IsNullOrEmpty(m.ReportPath) && File.Exists(m.ReportPath))
-                    try { File.Delete(m.ReportPath); } catch { }
-            }
-        }
-        return removed;
+        return _hub.Db.EnforceCs2Quota(maxBytes, AppPaths.ReportsDir);
     }
 
     public void Dispose()
@@ -719,6 +754,7 @@ public sealed class Cs2MonitorService : IDisposable
         _cts.Cancel();
         try { _loop?.Wait(TimeSpan.FromSeconds(3)); } catch { }
         _sm.ForceClose(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), "TraceMe 正常关闭");
+        PauseOwnedTargets();
         _pcap.Dispose();
         _tray?.Dispose();
     }

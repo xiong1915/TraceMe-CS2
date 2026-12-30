@@ -163,7 +163,7 @@ public sealed class Hub : IDisposable
             try
             {
                 Db.Purge(Settings.Current.RetentionDays);
-                Db.PurgeCs2ByDays(Cs2.Config.RetentionDays);
+                Db.PurgeCs2ByDays(Cs2.Config.RetentionDays, AppPaths.ReportsDir);
             }
             catch (Exception e) { Console.Error.WriteLine("[purge] " + e.Message); }
         }, null, TimeSpan.FromMinutes(1), TimeSpan.FromHours(6));

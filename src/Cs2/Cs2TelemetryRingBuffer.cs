@@ -48,8 +48,7 @@ public sealed class Cs2TelemetryRingBuffer
     {
         lock (_gate)
         {
-            var all = SnapshotLocked();
-            return lastN is int n && n < all.Count ? all.TakeLast(n).ToList() : all;
+            return SnapshotLocked(lastN);
         }
     }
 
@@ -68,17 +67,18 @@ public sealed class Cs2TelemetryRingBuffer
         }
     }
 
-    List<Cs2TelemetrySample> SnapshotLocked()
+    List<Cs2TelemetrySample> SnapshotLocked(int? lastN = null)
     {
-        var list = new List<Cs2TelemetrySample>(_count);
-        int start = (_head - _count + _buf.Length) % _buf.Length;
-        for (int i = 0; i < _count; i++) list.Add(_buf[(start + i) % _buf.Length]);
+        int count = Math.Clamp(lastN ?? _count, 0, _count);
+        var list = new List<Cs2TelemetrySample>(count);
+        int start = (_head - count + _buf.Length) % _buf.Length;
+        for (int i = 0; i < count; i++) list.Add(_buf[(start + i) % _buf.Length]);
         return list;
     }
 
     public static Cs2MetricWindowSummary Summarize(IEnumerable<Cs2TelemetrySample> samples)
     {
-        var list = samples.ToList();
+        var list = samples as List<Cs2TelemetrySample> ?? samples.ToList();
         var s = new Cs2MetricWindowSummary { SampleCount = list.Count };
         if (list.Count == 0) return s;
         static double? AvgOf(IEnumerable<double?> vals)

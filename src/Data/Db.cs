@@ -758,13 +758,16 @@ public sealed class Db : IDisposable
     public bool DeleteCs2Match(string id)
     {
         using var c = Open();
+        using var tx = c.BeginTransaction();
         Exec(c, "DELETE FROM cs2_match_samples WHERE match_id=$id", p => p.Parameters.AddWithValue("$id", id));
         Exec(c, "DELETE FROM cs2_match_routes WHERE match_id=$id", p => p.Parameters.AddWithValue("$id", id));
         Exec(c, "DELETE FROM cs2_anomalies WHERE match_id=$id", p => p.Parameters.AddWithValue("$id", id));
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "DELETE FROM cs2_matches WHERE id=$id";
+        cmd.CommandText = "DELETE FROM cs2_matches WHERE id=$id AND status != 'active'";
         cmd.Parameters.AddWithValue("$id", id);
-        return cmd.ExecuteNonQuery() > 0;
+        bool deleted = cmd.ExecuteNonQuery() > 0;
+        if (deleted) tx.Commit();
+        return deleted;
     }
 
     public void SaveCs2Sample(string matchId, TraceMe.Cs2.Cs2TelemetrySample s)
@@ -905,7 +908,44 @@ public sealed class Db : IDisposable
         return cmd.ExecuteNonQuery() > 0;
     }
 
-    public int PurgeCs2ByDays(int retentionDays)
+    // Logical archive size excludes browser caches, unrelated tables and SQLite free pages.
+    public int EnforceCs2Quota(long limit, string reportsDir)
+    {
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = """
+            SELECT id, octet_length(json)
+              + coalesce((SELECT sum(octet_length(json)) FROM cs2_match_samples WHERE match_id=m.id),0)
+              + coalesce((SELECT sum(octet_length(json)) FROM cs2_match_routes WHERE match_id=m.id),0)
+              + coalesce((SELECT sum(octet_length(json)) FROM cs2_anomalies WHERE match_id=m.id),0)
+            FROM cs2_matches m WHERE status != 'active' AND ended IS NOT NULL ORDER BY started, id
+            """;
+        var rows = new List<(string Id, long Bytes, string? Report)>();
+        using (var reader = cmd.ExecuteReader())
+        {
+            while (reader.Read())
+            {
+                string id = reader.GetString(0);
+                string? report = id.Length > 0 && id.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) < 0
+                    ? System.IO.Path.Combine(reportsDir, id + ".html") : null;
+                long length = File.Exists(report) ? new FileInfo(report!).Length : 0;
+                rows.Add((id, reader.GetInt64(1) + length, report));
+            }
+        }
+        long total = rows.Sum(row => row.Bytes);
+        int removed = 0;
+        foreach (var row in rows)
+        {
+            if (total <= limit || !DeleteCs2Match(row.Id)) break;
+            total -= row.Bytes;
+            removed++;
+            if (row.Report != null)
+                try { File.Delete(row.Report); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+        return removed;
+    }
+
+    public int PurgeCs2ByDays(int retentionDays, string? reportsDir = null)
     {
         long cut = DateTimeOffset.UtcNow.AddDays(-retentionDays).ToUnixTimeMilliseconds();
         using var c = Open();
@@ -917,7 +957,13 @@ public sealed class Db : IDisposable
             using var rd = cmd.ExecuteReader();
             while (rd.Read()) ids.Add(rd.GetString(0));
         }
-        foreach (var id in ids) DeleteCs2Match(id);
+        foreach (var id in ids)
+        {
+            if (!DeleteCs2Match(id) || reportsDir == null || id.Length == 0 ||
+                id.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0) continue;
+            try { File.Delete(System.IO.Path.Combine(reportsDir, id + ".html")); }
+            catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
         Exec(c, "DELETE FROM cs2_anomalies WHERE started < $c AND match_id IS NULL", p => p.Parameters.AddWithValue("$c", cut));
         return ids.Count;
     }

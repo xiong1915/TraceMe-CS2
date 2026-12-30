@@ -11,6 +11,138 @@ namespace TraceMe.Tests;
 
 public class Cs2Tests
 {
+    [Fact]
+    public void SilentProbe_IsUnknownUntilThereIsAResponse()
+    {
+        var window = new Queue<bool>();
+        var update = typeof(Cs2LocalNetworkProbe).GetMethod("UpdateLoss",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        double? Push(bool ok) => (double?)update.Invoke(null, new object[] { window, ok });
+        Assert.Null(Push(false));
+        Assert.Equal(50, Push(true));
+        for (int i = 0; i < 19; i++) Push(false);
+        Assert.Null(Push(false));
+    }
+
+    [Fact]
+    public async Task AutoTargets_ResumeOnReturnAndLeaveManualTargetsAlone()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var hub = new TraceMe.Engine.Hub(Path.Combine(dir.FullName, "test.db"));
+            try
+            {
+                var manual = hub.Targets.Add(new TargetConfig { Host = "127.0.0.1", Paused = true });
+                var ensure = typeof(Cs2MonitorService).GetMethod("EnsureTargetForEndpoint",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+                void Switch(string ip) => ensure.Invoke(hub.Cs2,
+                    new object[] { new Cs2CandidateEndpoint { Ip = ip, Port = 27015 }, hub.Cs2.Config });
+                Switch("127.0.0.1");
+                var a = hub.Targets.All().Single(t => t.Config.Auto);
+                Switch("127.0.0.2");
+                Assert.True(a.Config.Paused);
+                Switch("127.0.0.1");
+                Assert.Same(a, hub.Targets.All().Single(t => !t.Config.Paused));
+                Assert.True(manual.Config.Paused);
+                await hub.Cs2.TickAsync(default);
+                Assert.All(hub.Targets.All(), t => Assert.True(t.Config.Paused));
+            }
+            finally { await hub.Targets.StopAllAsync(); }
+        }
+        finally { SqliteConnection.ClearAllPools(); dir.Delete(true); }
+    }
+
+    [Fact]
+    public void Telemetry_ExpiresIndependentlyAndCountsEventsOnce()
+    {
+        var tail = new Cs2ConsoleLogTailer();
+        tail.ParseLine("recv margin 32ms, popular", 900);
+        Assert.Null(tail.Latest);
+        tail.ParseLine("packet loss 2%, missed tick 3, cmds dropped 1", 1000);
+        tail.ParseLine("missed tick 2", 1100);
+        var sample = tail.TakeSample(1200)!;
+        Assert.Equal(5, sample.TickMissCount);
+        Assert.Equal(1, sample.CommandDropCount);
+        Assert.Null(tail.TakeSample(1300)!.TickMissCount);
+        Assert.Null(tail.TakeSample(1400)!.CommandDropCount);
+        tail.ParseLine("ping 20ms", 30000);
+        Assert.Equal(2, tail.Fresh(31000)!.GameReportedLossPct);
+        Assert.Null(tail.Fresh(31001)!.GameReportedLossPct);
+        Assert.Equal(20, tail.Fresh(31001)!.GameReportedPingMs);
+        tail.ParseLine("Connected to 127.0.0.1:27015", 32000);
+        Assert.Null(tail.Fresh(32000)!.GameReportedPingMs);
+        tail.ParseLine("Disconnected to menu", 33000);
+        Assert.Null(tail.Fresh(33000)!.LastServerIp);
+    }
+
+    [Fact]
+    public void Tail_PreservesBatchBoundaryAndPartialLines()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            var tail = new Cs2ConsoleLogTailer();
+            File.WriteAllText(path, "ping 99ms\n");
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-5));
+            tail.Poll(path, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            Assert.Null(tail.Latest);
+            File.AppendAllText(path, string.Concat(Enumerable.Repeat("中文 missed tick 1\r\n", 450)) + "ping 4");
+            tail.Poll(path, 1000);
+            Assert.Equal(400, tail.TakeSample(1000)!.TickMissCount);
+            tail.Poll(path, 2000);
+            Assert.Equal(50, tail.TakeSample(2000)!.TickMissCount);
+            Assert.Null(tail.Latest!.GameReportedPingMs);
+            File.AppendAllText(path, "2ms\n");
+            tail.Poll(path, 3000);
+            Assert.Equal(42, tail.Latest!.GameReportedPingMs);
+            File.WriteAllText(path, "packet loss 3%\n");
+            tail.Poll(path, 4000);
+            Assert.Null(tail.Latest!.GameReportedPingMs);
+            Assert.Equal(3, tail.Latest.GameReportedLossPct);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void Ring_LastSamplesRemainOrderedAfterWrap()
+    {
+        var ring = new Cs2TelemetryRingBuffer(120);
+        for (int i = 0; i < 250; i++) ring.Push(new Cs2TelemetrySample { T = i });
+        Assert.Equal(new long[] { 247, 248, 249 }, ring.Snapshot(3).Select(s => s.T));
+    }
+
+    [Fact]
+    public void Quota_OnlyRemovesOldCompletedMatchesAndTheirReports()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var db = new Db(Path.Combine(dir.FullName, "test.db"));
+            db.SaveCs2Match(new() { Id = "old", Started = 1, Ended = 2, Status = "ended" });
+            db.SaveCs2Match(new() { Id = "new", Started = 3, Ended = 4, Status = "ended" });
+            db.SaveCs2Match(new() { Id = "live", Started = 5, Status = "active" });
+            db.SaveCs2Sample("old", new() { T = 1 });
+            foreach (var id in new[] { "old", "live", "other" })
+                File.WriteAllBytes(Path.Combine(dir.FullName, id + ".html"), new byte[100000]);
+            Assert.Equal(1, db.EnforceCs2Quota(50000, dir.FullName));
+            Assert.Null(db.GetCs2Match("old"));
+            Assert.Empty(db.GetCs2MatchSamples("old"));
+            Assert.NotNull(db.GetCs2Match("new"));
+            Assert.NotNull(db.GetCs2Match("live"));
+            Assert.False(File.Exists(Path.Combine(dir.FullName, "old.html")));
+            Assert.Equal(2, dir.GetFiles("*.html").Length);
+            db.SaveCs2Sample("live", new() { T = 6 });
+            Assert.False(db.DeleteCs2Match("live"));
+            Assert.Single(db.GetCs2MatchSamples("live"));
+            File.WriteAllText(Path.Combine(dir.FullName, "new.html"), "test");
+            Assert.Equal(1, db.PurgeCs2ByDays(1, dir.FullName));
+            Assert.False(File.Exists(Path.Combine(dir.FullName, "new.html")));
+            Assert.Equal(2, dir.GetFiles("*.html").Length);
+        }
+        finally { SqliteConnection.ClearAllPools(); dir.Delete(true); }
+    }
+
     static Flow MakeUdpFlow(int pid, string remote, int rport, long startMs, int ppsIn, int ppsOut, int seconds, int bytes = 120)
     {
         var f = new Flow(pid, "cs2.exe", 17, remote, rport, startMs);

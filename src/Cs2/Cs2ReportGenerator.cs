@@ -4,6 +4,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using SkiaSharp;
+using System.Runtime.InteropServices;
 
 namespace TraceMe.Cs2;
 
@@ -300,10 +301,48 @@ public static class Cs2ReportGenerator
         return sb.ToString();
     }
 
+    delegate IntPtr Allocate(nint bytes);
+    delegate IntPtr Reallocate(IntPtr ptr, nint bytes);
+    delegate void Release(IntPtr ptr);
+
+    [DllImport("FontSub.dll", ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    static extern uint CreateFontPackage(byte[] source, uint length, out IntPtr output,
+        out uint capacity, out uint written, ushort flags, ushort index, ushort format,
+        ushort language, ushort platform, ushort encoding, ushort[] chars, ushort count,
+        Allocate alloc, Reallocate realloc, Release free, IntPtr reserved);
+
+    static SKTypeface? PdfSubset(string text)
+    {
+        if (!OperatingSystem.IsWindows() || text.Any(char.IsSurrogate)) return null;
+        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Fonts), "msyh.ttc");
+        if (!File.Exists(path)) return null;
+        IntPtr output = IntPtr.Zero;
+        try
+        {
+            var bytes = File.ReadAllBytes(path);
+            var chars = text.Distinct().Order().Select(c => (ushort)c).ToArray();
+            // TTFCFP_FLAGS_SUBSET | TTFCFP_FLAGS_TTC, first face, Microsoft Unicode cmap.
+            if (CreateFontPackage(bytes, (uint)bytes.Length, out output, out var capacity, out var written,
+                5, 0, 0, 0, 3, 1, chars, checked((ushort)chars.Length), Marshal.AllocHGlobal,
+                Marshal.ReAllocHGlobal, Marshal.FreeHGlobal, IntPtr.Zero) != 0 ||
+                output == IntPtr.Zero || written == 0 || written > capacity) return null;
+            using var data = SKData.CreateCopy(output, written);
+            var subset = SKTypeface.FromData(data);
+            if (subset == null) return null;
+            using var font = new SKFont(subset);
+            if (font.ContainsGlyphs(new string(chars.Select(c => (char)c).ToArray()))) return subset;
+            subset.Dispose();
+        }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.Message); }
+        finally { Marshal.FreeHGlobal(output); }
+        return null;
+    }
+
     /// <summary>使用 SkiaSharp 生成原生支持中文系统字体与矢量折线图的 PDF 报告。</summary>
     public static byte[] BuildPdf(Cs2MatchRecord m, List<Cs2TelemetrySample> samples, List<Cs2RouteSnapshot> routes, List<Cs2AnomalyEvent> anomalies)
     {
-        var typeface = SKTypeface.FromFamilyName("Microsoft YaHei")
+        using var typeface = SKTypeface.FromFamilyName("Microsoft YaHei")
             ?? SKTypeface.FromFamilyName("SimHei")
             ?? SKTypeface.FromFamilyName("SimSun")
             ?? SKTypeface.Default;
@@ -333,7 +372,10 @@ public static class Cs2ReportGenerator
             y = margin + 12;
         }
         void Ensure(float need) { if (y + need > maxY) NewPage(); }
-        void Section(string text)
+        var parts = new List<(string Kind, string Text, SKPaint? Paint, SKFont? Font)>();
+        void Section(string text) => parts.Add(("section", text, null, null));
+        void Line(string text, SKPaint? paint = null, SKFont? font = null) => parts.Add(("line", text, paint, font));
+        void DrawSection(string text)
         {
             Ensure(28);
             y += 6;
@@ -342,7 +384,7 @@ public static class Cs2ReportGenerator
             canvas.DrawLine(margin, y, pageW - margin, y, linePaint);
             y += 12;
         }
-        void Line(string text, SKPaint? paint = null, SKFont? font = null)
+        void DrawLine(string text, SKPaint? paint, SKFont? font)
         {
             var p = paint ?? bodyPaint;
             var f = font ?? bodyFont;
@@ -358,8 +400,7 @@ public static class Cs2ReportGenerator
         var worst = anomalies.OrderByDescending(a => a.Severity == "critical" ? 3 : a.Severity == "warn" ? 2 : 1)
                              .ThenByDescending(a => a.DurationMs).FirstOrDefault();
 
-        canvas.DrawText("TraceMe CS2 完美平台对局网络诊断报告", margin, y, titleFont, titlePaint);
-        y += 16;
+        const string title = "TraceMe CS2 完美平台对局网络诊断报告";
         Line($"生成时间：{Ts(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())}  |  主机：{Environment.MachineName}  |  本地被动监测报告", mutePaint, smallFont);
 
         Section("1. 对局基本信息");
@@ -381,9 +422,7 @@ public static class Cs2ReportGenerator
         Line($"抖动：{F(m.AvgJitterMs, "ms")}  |  尖峰：{m.SpikeCount} 次  |  异常：{m.AnomalyCount} 次  |  掉线/重连：{m.DisconnectCount}/{m.ReconnectCount}");
 
         Section("5. 延迟 / 丢包 / 抖动曲线");
-        Ensure(135);
-        DrawPdfChart(canvas, margin, y, pageW - margin * 2, 118, samples, smallFont, mutePaint);
-        y += 130;
+        parts.Add(("chart", "采样点不足，无法绘制曲线蓝色: 主动探测延迟(ms)  红色竖条: 探测丢包0123456789", null, null));
 
         Section("6. 异常时间线");
         if (anomalies.Count == 0) Line("未记录到异常事件或手动打点。", mutePaint);
@@ -422,7 +461,7 @@ public static class Cs2ReportGenerator
 
         Section("13. 原始证据索引");
         if (anomalies.Count == 0) Line("无异常证据记录。", mutePaint);
-        else foreach (var a in anomalies.Take(10)) Line($"ID={a.Id} | {a.Type} | 采样={a.ContextSamples.Count}帧 | 日志={a.RawLogLines.Count}行", smallFont != null ? mutePaint : bodyPaint, smallFont);
+        else foreach (var a in anomalies.Take(10)) Line($"ID={a.Id} | {a.Type} | 采样={a.ContextSamples.Count}帧 | 日志={a.RawLogLines.Count}行", mutePaint, smallFont);
 
         Section("14. 数据来源与指标解释");
         Line("主动探测丢包≠游戏真实丢包；ICMP 受限不记为 100% 丢包；未启用 -condebug 时游戏遥测显示不可用；本工具不注入游戏、不读内存。", mutePaint, smallFont);
@@ -431,6 +470,22 @@ public static class Cs2ReportGenerator
         foreach (var ad in diag.Advice.Take(4)) Line($"• {ad}", bodyPaint, smallFont);
         Line("• 运营商排查附第 3/5/6/8/9 节；平台客服反馈附第 1/2/4/6/10/12 节与证据 ZIP。", mutePaint, smallFont);
 
+        using var subset = PdfSubset(title + string.Concat(parts.Select(p => p.Text)));
+        if (subset != null)
+            titleFont.Typeface = hFont.Typeface = bodyFont.Typeface = smallFont.Typeface = subset;
+        canvas.DrawText(title, margin, y, titleFont, titlePaint);
+        y += 16;
+        foreach (var part in parts)
+        {
+            if (part.Kind == "section") DrawSection(part.Text);
+            else if (part.Kind == "chart")
+            {
+                Ensure(135);
+                DrawPdfChart(canvas, margin, y, pageW - margin * 2, 118, samples, smallFont, mutePaint);
+                y += 130;
+            }
+            else DrawLine(part.Text, part.Paint, part.Font);
+        }
         doc.EndPage();
         doc.Close();
         return ms.ToArray();
