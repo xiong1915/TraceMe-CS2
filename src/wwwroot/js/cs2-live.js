@@ -9,6 +9,7 @@ const STATE_ZH = {
   LeftMatch: '已退出比赛', ServerSwitched: '同场换服', GameExited: '游戏已退出'
 };
 const PROBE_ZH = { ok: '正常响应', icmp_restricted: '不响应探测 / ICMP 受限', no_response: '全路径无响应', unknown: '未知' };
+const EP_TYPES = ['Unknown','DirectServer','SdrRelay','SteamService','PerfectWorldBackend','Voice'];
 const EP_TYPE_ZH = { DirectServer: '直连游戏服', SdrRelay: 'Steam SDR 中继', SteamService: 'Steam 服务', Voice: '语音/STUN', PerfectWorldBackend: '完美后台', Unknown: '待确认' };
 const fmtOpt = (v, suf = '', d = 1) => v == null ? '不可用' : Number(v).toFixed(d) + suf;
 
@@ -35,12 +36,12 @@ function drawCurve(canvas, curve) {
     g.fillStyle = mute;
     g.textAlign = 'center';
     g.font = '13px -apple-system,"PingFang SC","Microsoft YaHei UI","Segoe UI",sans-serif';
-    g.fillText('进入 CS2 对局后，这里会自动绘制实时延迟、抖动与丢包曲线', w / 2, h / 2);
+    g.fillText('正在等待趋势样本…', w / 2, h / 2);
     return;
   }
 
-  const L = 42, R = 14, T = 26, B = 24, pw = w - L - R, ph = h - T - B;
-  const vals = curve.map(x => x.probeRttMs).filter(v => v != null);
+  const L = 42, R = 14, T = 28, B = 24, pw = w - L - R, ph = h - T - B;
+  const vals = curve.flatMap(x => [x.probeRttMs, x.probeJitterMs]).filter(v => v != null);
   const maxRtt = Math.max(30, (vals.length ? Math.max(...vals) : 30) * 1.18);
   const t0 = curve[0].t, t1 = Math.max(t0 + 1000, curve[curve.length - 1].t);
   const X = t => L + (t - t0) / (t1 - t0) * pw;
@@ -60,8 +61,9 @@ function drawCurve(canvas, curve) {
     const x = X(s.t);
     if (s.probeStatus === 'ok' && (s.probeLossPct || 0) > 0) {
       g.fillStyle = loss;
-      g.globalAlpha = Math.min(0.75, 0.22 + (s.probeLossPct / 20));
-      g.fillRect(x - 1.5, T, 3, ph);
+      g.globalAlpha = 0.85;
+      const height = Math.max(2, 16 * Math.min(1, s.probeLossPct / 100));
+      g.fillRect(x - 1.5, T - 6 - height, 3, height);
       g.globalAlpha = 1;
     }
     if ((s.udpIatAnomalyCount || 0) > 0) {
@@ -117,36 +119,53 @@ function drawCurve(canvas, curve) {
   g.textAlign = 'left'; g.fillText(fmtTime(t0), L, h - 6);
   g.textAlign = 'right'; g.fillText(fmtTime(t1), w - R, h - 6);
 
-  // 顶部简洁图例
-  g.textAlign = 'left';
-  g.fillStyle = line; g.fillText('● 主动探测延迟 (ms)', L + 2, 13);
-  g.fillStyle = '#30b0c7'; g.fillText('● 抖动 (ms)', L + 132, 13);
-  g.fillStyle = loss; g.fillText('▮ 探测丢包', L + 216, 13);
-  g.fillStyle = warn; g.fillText('▮ UDP 间隔异常', L + 292, 13);
+}
+
+function lastMatchCard(m) {
+  if (!m) return '<div class="empty">首场对局结束后，这里会显示网络质量和对局报告。</div>';
+  const address = m.serverIp ? esc(m.serverIp) + (m.serverPort ? ':' + m.serverPort : '') : '地址不可用';
+  return `
+    <div class="tm-archive">
+      <div class="grow"><strong>${esc(m.map || '地图未知')}</strong>
+        <div class="mute">${fmtTime(m.started, true)} · ${m.isSdr ? 'SDR 中继 · ' : ''}${address}</div>
+      </div>
+      <a class="tm-report" href="/api/cs2/matches/${encodeURIComponent(m.id)}/report?format=html" target="_blank" rel="noopener">打开报告 ↗</a>
+    </div>
+    <div class="tm-summary">${[['网络质量',esc(m.qualityGrade || '未评级')],['平均探测延迟',fmtOpt(m.avgRttMs,' ms')],['游戏报告丢包',fmtOpt(m.avgGameLossPct,'%')],['异常记录',m.anomalyCount == null ? '不可用' : m.anomalyCount+' 次']].map(([k,v])=>`<div>${k}<strong>${v}</strong></div>`).join('')}</div>`;
 }
 
 export function mount(root) {
   let dead = false, timer = null, snap = null;
 
+  let range = 180, historyLoaded = false, retryAfter = 0, busy = false;
   root.innerHTML = `
     <div class="page-head">
       <div class="grow">
         <h1 class="page-title">实时监测</h1>
         <div class="page-sub" id="cs2Sub">正在读取本地监测状态…</div>
       </div>
-      <button type="button" class="cs2-mark-btn" id="btnMark" title="快捷键 F8">● 标记卡顿 · F8</button>
+      <button type="button" class="cs2-mark-btn" id="btnMark" title="窗口内按 F8，游戏内使用请在托盘启用全局 F8">标记卡顿 <kbd>F8</kbd></button>
     </div>
 
     <div id="cs2GuideArea" style="margin-bottom:14px"></div>
     <div id="cs2Hero" style="margin-bottom:14px"></div>
 
+    <section class="panel tm-last" id="tmLast" hidden>
+      <div class="hd"><h3>最近一场</h3><span class="spacer"></span><a href="#/cs2/evidence">异常证据 ›</a><a href="#/cs2/matches">全部对局 ›</a></div>
+      <div id="tmRecord"></div>
+    </section>
+    <div id="tmLive" hidden>
     <div class="panel" style="margin-bottom:14px">
-      <div class="hd">
+      <div class="hd tm-chart-head">
         <h3>实时趋势</h3>
         <span class="spacer"></span>
-        <span class="mute" style="font-size:12px" id="curveHint">最近 10 分钟 · 1Hz 滚动缓冲</span>
+        <div class="tm-range" role="group" aria-label="趋势时间范围">
+          <button type="button" data-seconds="30" aria-pressed="false">近 30 秒</button>
+          <button type="button" data-seconds="60" aria-pressed="false">近 1 分钟</button>
+          <button type="button" data-seconds="180" aria-pressed="true">近 3 分钟</button>
+        </div>
       </div>
-      <div class="bd" style="padding:12px 16px 14px"><canvas class="cs2-canvas" id="cs2Chart"></canvas></div>
+      <div class="bd" style="padding:12px 16px 14px"><div class="tm-legend"><span>探测延迟 (ms)</span><span>探测抖动 (ms)</span><span>探测丢包 (%)</span><span>UDP 间隔异常</span></div><canvas class="cs2-canvas" id="cs2Chart"></canvas></div>
     </div>
 
     <div class="cs2-grid2" style="margin-bottom:14px">
@@ -168,7 +187,9 @@ export function mount(root) {
       </div>
     </div>
 
-    <div class="col" style="gap:12px">
+    </div>
+    <div class="col tm-folds" style="gap:0">
+      <details class="panel apple-fold"><summary class="hd"><svg class="fold-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 4l4 4-4 4"/></svg><h3>本地网络与探测统计</h3></summary><div class="bd cs2-kpis" id="tmNetwork"></div></details>
       <details class="panel apple-fold" id="foldTelemetry">
         <summary class="hd">
           <svg class="fold-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4"/></svg>
@@ -246,14 +267,41 @@ export function mount(root) {
     });
   }
 
+  function plot() {
+    const curve = snap?.curve || [];
+    const from = Math.max(snap?.activeMatch?.started || 0, (curve.at(-1)?.t || 0) - range * 1000);
+    drawCurve($('#cs2Chart', root), curve.filter(x => x.t >= from));
+  }
+  $('.tm-range', root).onclick = e => {
+    if (!e.target.matches('button')) return;
+    range = Number(e.target.dataset.seconds);
+    for (const b of e.currentTarget.children) b.setAttribute('aria-pressed', String(b === e.target));
+    plot();
+  };
+
   async function load() {
+    if (busy || dead) return;
+    busy = true;
     try {
       snap = await get('/cs2/status');
+      if (dead) return;
       document.dispatchEvent(new CustomEvent('tm-cs2-status', { detail: snap }));
       if (!dead) render();
+      if (snap.activeMatch && snap.enabled) {
+        historyLoaded = false;
+        retryAfter = 0;
+      }
+      else if (!historyLoaded && Date.now() >= retryAfter) {
+        try {
+          const rows = await get('/cs2/matches?limit=3');
+          if (dead) return;
+          setHtml($('#tmRecord', root), lastMatchCard(rows.find(x => x.ended && x.status !== 'active')));
+          historyLoaded = true;
+        } catch { retryAfter = Date.now() + 30000; if (!dead) setHtml($('#tmRecord', root), '<div class="empty">暂时无法读取历史对局</div>'); }
+      }
     } catch (e) {
       if (!dead) $('#cs2Sub', root).textContent = '读取状态失败：' + e.message;
-    }
+    } finally { busy = false; }
   }
 
   function render() {
@@ -267,14 +315,16 @@ export function mount(root) {
     const needGsi = !ds.gsiInstalled;
     const allReady = !needAdmin && !needGsi;
 
-    $('#cs2Sub', root).textContent = s.idleMode
-      ? (allReady ? '一切就绪 · 正在低耗待机，打开 CS2 后自动开始记录' : '请先完成下方准备步骤，然后启动 CS2 开始监测')
-      : `正在监测 · ${stZh} · 缓冲 ${s.ringBufferCount}/${s.ringBufferCapacity} 帧`;
+    const playing = !!m && s.enabled;
+    const setup = s.enabled && !s.cs2Running && !allReady && !m;
+    $('#tmLast', root).hidden = playing;
+    $('#tmLive', root).hidden = !playing;
+    $('#cs2Sub', root).textContent = !s.enabled ? '监测已关闭' : playing ? stZh + (m.map ? ' · ' + m.map : '') + (m.scoreCt != null && m.scoreT != null ? ' · ' + m.scoreCt + ' : ' + m.scoreT : '') + ' · ' + fmtDuration(Date.now() - m.started) : setup ? '完成准备后即可自动记录对局' : s.cs2Running ? 'CS2 已启动 · ' + stZh : '后台待机';
 
     // ---- 1. 新手引导 / 待机就绪卡片
     const guideEl = $('#cs2GuideArea', root);
     let guideHtml = '';
-    if (!s.cs2Running && (needAdmin || needGsi)) {
+    if (setup) {
       guideHtml = `
         <div class="apple-group-title">开始前 3 步准备</div>
         <div class="apple-group">
@@ -298,111 +348,72 @@ export function mount(root) {
             <div class="apple-step-num">3</div>
             <div class="apple-row-main">
               <b>正常打开 CS2 开始对局</b>
-              <span>无需手动输 IP。游戏内突然卡顿时，按 <b>F8</b> 或右键右下角托盘图标即可留存证据。</span>
+              <span>无需手动输 IP。游戏内突然卡顿时，在托盘启用全局 <b>F8</b> 或右键托盘图标即可留存证据。</span>
             </div>
             <span class="badge plain">待启动游戏</span>
           </div>
         </div>`;
-    } else if (s.idleMode && allReady) {
-      guideHtml = `
-        <div class="panel">
-          <div class="cs2-ready-card">
-            <div class="cs2-ready-icon">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
-            </div>
-            <div class="grow">
-              <div style="font-size:16px;font-weight:700">已准备就绪，随时启动 CS2</div>
-              <div class="mute" style="font-size:13px;margin-top:2px">点右上角 × 会缩到右下角托盘继续待机。进对局后自动识别完美服务器并归档；打完可在「历史对局」一键导出报告。</div>
-            </div>
-            <span class="badge ${ds.consoleLogAvailable ? 'good' : 'plain'}">${ds.consoleLogAvailable ? '游戏内遥测已连接' : '可选：未开启 -condebug'}</span>
-            ${!ds.consoleLogAvailable ? '<button type="button" class="sm pill" id="gCopyCon">复制 -condebug</button>' : ''}
-          </div>
-        </div>`;
+    } else if (!playing) {
+      const title = !s.enabled ? '监测已关闭' : !s.cs2Running ? '等待启动 CS2' : s.matchState === 'MatchEnded' ? '对局已结束' : '等待进入对局';
+      guideHtml = `<section class="panel tm-standby">
+        <div class="tm-pulse"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M5 25h10l5-13 8 24 5-11h10"/></svg></div>
+        <div class="grow"><h2>${title}</h2>
+        <div class="mute">${!s.enabled ? '在偏好设置中开启 CS2 监测。' : s.cs2Running && s.endpointUncertain && s.candidates?.length ? esc(s.endpointUncertaintyReason || '候选端点待确认') : '进入对局后自动识别服务器并记录网络质量。'}</div>
+        <div class="tm-sources">${ds.etwActive ? '网络采集在线' : '网络采集未连接'} · ${ds.gsiActive ? 'GSI 在线' : ds.gsiInstalled ? 'GSI 已配置' : 'GSI 未配置'}</div></div>
+        <a href="#/settings">监测设置 ›</a></section>`;
     }
+    guideEl.hidden = !guideHtml;
     if (setHtml(guideEl, guideHtml)) {
       $('#gElev', guideEl)?.addEventListener('click', elevate);
       $('#gInstallGsi', guideEl)?.addEventListener('click', () => confirmAndInstallGsi(ds.cs2InstallDir || ''));
-      $('#gCopyCon', guideEl)?.addEventListener('click', () => copyText('-condebug'));
     }
 
     // ---- 2. 连接状态概览 + 4 张核心大指标卡
     const lightCls = s.diagnosis?.severity === 'bad' ? 'bad' : s.diagnosis?.severity === 'warn' ? 'warn' : s.diagnosis?.severity === 'ok' ? 'good' : '';
     const lightTxt = s.diagnosis?.severity === 'bad' ? '网络异常' : s.diagnosis?.severity === 'warn' ? '轻微波动' : s.diagnosis?.severity === 'ok' ? '运行良好' : '等待样本';
-    const epBadge = p ? (p.isSdr ? '<span class="cs2-tag-sdr">Steam SDR 中继</span>' : '<span class="cs2-tag-direct">直连游戏服</span>') : '';
-    const durMs = m ? (Date.now() - m.started) : 0;
-
+    const epBadge = p ? (p.isSdr ? '<span class="cs2-tag-sdr">Steam SDR 中继</span>' : (EP_TYPES[p.type] ?? p.type) === 'DirectServer' ? '<span class="cs2-tag-direct">直连游戏服</span>' : '<span class="badge plain">类型待确认</span>') : '';
     const probeLossHtml = lat.probeStatus === 'icmp_restricted'
       ? '<span class="warn">ICMP 受限</span>'
       : lat.probeStatus === 'no_response' ? '<span class="warn">无响应</span>'
-      : lat.probeLossPct == null ? '<span class="mute">—</span>'
+      : lat.probeLossPct == null ? '<span class="mute">不可用</span>'
       : `${Number(lat.probeLossPct).toFixed(1)}%`;
 
     const gameLossHtml = lat.gameReportedLossPct == null
       ? '<span class="mute">不可用</span>'
       : `${Number(lat.gameReportedLossPct).toFixed(1)}%`;
 
-    const heroConnBar = (s.cs2Running || m || p) ? `
-      <div class="panel" style="margin-bottom:14px">
+    const address = p ? esc(p.ip) + ':' + p.port : '等待识别服务器';
+    const metric = (name,value,unit='') => `<div class="cs2-stat-card">
+      <div class="cs2-stat-label">${name}</div><div class="cs2-stat-val ${value == null || String(value).includes('<') ? 'sm' : ''}">${value ?? '<span class="mute">不可用</span>'}<span class="unit">${value == null ? '' : unit}</span></div></div>`;
+    const dg = s.diagnosis;
+    setHtml($('#cs2Hero', root), playing ? `
+      <section class="panel tm-session">
         <div class="cs2-hero-status">
-          <span class="dot ${lightCls}" style="width:11px;height:11px"></span>
-          <div class="grow">
-            <div class="row" style="gap:8px">
-              <b style="font-size:15.5px">${esc(stZh)}</b>
-              ${m?.map ? `<span class="chip game">${esc(m.map)}</span>` : ''}
-              ${m?.scoreCt != null ? `<span class="chip">${m.scoreCt} : ${m.scoreT}</span>` : ''}
-              ${m ? `<span class="mute" style="font-size:12.5px">已进行 ${fmtDuration(durMs)}</span>` : ''}
-              ${m?.boundaryUncertain ? '<span class="badge warn">对局边界待确认</span>' : ''}
-            </div>
-            <div class="row" style="gap:8px;margin-top:4px;font-size:13px">
-              <span class="mono">${p ? esc(p.ip + ':' + p.port) : '未锁定活跃对局服务器'}</span>
-              ${epBadge}
-              ${p ? `<span class="mute">${esc([p.region, p.isp, p.asn].filter(Boolean).join(' · ') || '归属待解析')} · 置信度 ${p.confidence}%</span>` : ''}
-            </div>
-          </div>
+          <div class="grow"><div class="tm-server">${address} ${epBadge}</div>
+            <div class="mute">${esc([p?.region,p?.isp].filter(Boolean).join(' · ') || (p ? '归属待解析' : '正在等待活跃的对局流量'))}
+            ${m.boundaryUncertain ? ' · 对局边界待确认' : ''}</div></div>
           <span class="badge ${lightCls || 'plain'}">${lightTxt}</span>
         </div>
-        ${s.endpointUncertain && s.cs2Running ? `<div style="padding:0 22px 16px"><div class="banner" style="margin:0">${esc(s.endpointUncertaintyReason || '候选端点待确认')}</div></div>` : ''}
-      </div>` : '';
-
-    const heroHtml = `${heroConnBar}
-      <div class="cs2-hero-grid">
-        <div class="cs2-stat-card">
-          <div class="cs2-stat-label"><span>实时延迟</span>${s.baselineRttMs ? `<span class="mute">基线 ${s.baselineRttMs}ms</span>` : ''}</div>
-          <div class="cs2-stat-val">${lat.probeRttMs != null ? `${Number(lat.probeRttMs).toFixed(1)}<span class="unit">ms</span>` : '<span class="mute">—</span>'}</div>
-          <div class="cs2-stat-sub">均值 ${fmtOpt(m?.avgRttMs)} · P95 ${fmtOpt(m?.p95RttMs)} · P99 ${fmtOpt(m?.p99RttMs)}</div>
+        ${s.endpointUncertain ? `<div class="tm-note warn">${esc(s.endpointUncertaintyReason || '候选端点待确认')}</div>` : ''}
+        ${['warn','bad'].includes(dg?.severity) ? `<div class="tm-note ${lightCls}">${esc(dg.location)} · ${esc(dg.summary)}</div>` : ''}
+        <div class="cs2-hero-grid">
+          ${metric('探测延迟',lat.probeRttMs?.toFixed(1),'ms')}
+          ${metric('探测丢包',probeLossHtml)}
+          ${metric('游戏报告丢包',gameLossHtml)}
+          ${metric('探测抖动',lat.probeJitterMs?.toFixed(1),'ms')}
         </div>
-
-        <div class="cs2-stat-card">
-          <div class="cs2-stat-label"><span>丢包情况</span><span class="mute">严格区分</span></div>
-          <div class="cs2-stat-split">
-            <div class="cs2-stat-pair"><span>主动探测丢包</span><b>${probeLossHtml}</b></div>
-            <div class="cs2-stat-pair"><span>游戏报告丢包</span><b>${gameLossHtml}</b></div>
-          </div>
-          <div class="cs2-stat-sub">${lat.probeStatus === 'icmp_restricted' ? '服务器禁 Ping，不计为游戏丢包' : '未开 -condebug 时游戏丢包为不可用'}</div>
-        </div>
-
-        <div class="cs2-stat-card">
-          <div class="cs2-stat-label"><span>抖动与流畅度</span></div>
-          <div class="cs2-stat-val">${lat.probeJitterMs != null ? `${Number(lat.probeJitterMs).toFixed(1)}<span class="unit">ms</span>` : '<span class="mute">—</span>'}</div>
-          <div class="cs2-stat-sub">UDP 到达间隔异常 ${lat.udpIatAnomalyCount ?? 0} 次 · 游戏抖动 ${fmtOpt(lat.gameReportedJitterMs)}</div>
-        </div>
-
-        <div class="cs2-stat-card">
-          <div class="cs2-stat-label"><span>本地网关与参考</span></div>
-          <div class="cs2-stat-split">
-            <div class="cs2-stat-pair"><span>默认网关</span><b>${lat.gatewayRttMs != null ? `${Number(lat.gatewayRttMs).toFixed(1)} ms` : '<span class="mute">—</span>'}</b></div>
-            <div class="cs2-stat-pair"><span>参考节点</span><b>${lat.referenceRttMs != null ? `${Number(lat.referenceRttMs).toFixed(1)} ms` : '<span class="mute">—</span>'}</b></div>
-          </div>
-          <div class="cs2-stat-sub">网关丢包 ${lat.gatewayLossPct == null ? '—' : Number(lat.gatewayLossPct).toFixed(1) + '%'} · ${esc(lat.referenceIp || '223.5.5.5')}</div>
-        </div>
-      </div>`;
-    setHtml($('#cs2Hero', root), heroHtml);
-
-    // ---- 3. 趋势曲线
-    drawCurve($('#cs2Chart', root), s.curve || []);
+      </section>` : '');
+    $('#cs2Hero', root).hidden = !playing;
+    setHtml($('#tmNetwork', root), [
+      ['网关延迟',fmtOpt(lat.gatewayRttMs,' ms')],['网关探测丢包',fmtOpt(lat.gatewayLossPct,'%')],
+      ['参考节点 · '+esc(lat.referenceIp || '未设置'),fmtOpt(lat.referenceRttMs,' ms')],['参考探测丢包',fmtOpt(lat.referenceLossPct,'%')],
+      ['延迟基线',fmtOpt(s.baselineRttMs,' ms')],['平均探测延迟',fmtOpt(m?.avgRttMs,' ms')],
+      ['P95',fmtOpt(m?.p95RttMs,' ms')],['P99',fmtOpt(m?.p99RttMs,' ms')],
+      ['滚动缓存',s.ringBufferCount+' / '+s.ringBufferCapacity+' 帧']
+    ].map(([k,v])=>`<div class="cs2-kpi"><b>${v}</b><span>${k}</span></div>`).join(''));
+    if (playing) plot();
 
     // ---- 4. 故障定位 & 最近异常
-    const dg = s.diagnosis;
     if (dg) {
       $('#diagConf', root).textContent = `可信度：${dg.confidenceLevel} (${dg.confidenceScore})`;
       $('#diagConf', root).className = `badge ${dg.severity === 'bad' ? 'bad' : dg.severity === 'warn' ? 'warn' : dg.severity === 'ok' ? 'good' : 'plain'}`;
@@ -437,7 +448,8 @@ export function mount(root) {
       <div class="row" style="margin-bottom:12px;gap:8px">
         <span class="chip ${ds.etwActive ? 'good' : 'warn'}">${ds.etwActive ? 'ETW 已启用' : 'ETW 未启用'}</span>
         <span class="chip ${ds.gsiActive ? 'good' : ds.gsiInstalled ? 'warn' : ''}">${ds.gsiActive ? 'GSI 实时在线' : ds.gsiInstalled ? 'GSI 已配置待回调' : 'GSI 未配置'}</span>
-        <span class="chip ${ds.gameTelemetryAvailable ? 'good' : ds.consoleLogAvailable ? 'warn' : ''}">${ds.gameTelemetryAvailable ? '游戏遥测可用' : ds.consoleLogAvailable ? '日志已连（待遥测）' : '未启用 -condebug 日志'}</span>
+        <span class="chip ${ds.gameTelemetryAvailable ? 'good' : ds.consoleLogAvailable ? 'warn' : ''}">${ds.gameTelemetryAvailable ? '游戏遥测可用' : ds.consoleLogAvailable ? '日志已连（待遥测）' : '未检测到控制台日志'}</span>
+        ${!ds.consoleLogAvailable && !ds.gameTelemetryAvailable ? '<button class="sm pill" id="gCopyCon" title="复制后添加到 Steam 的 CS2 启动选项">复制 -condebug 启动参数</button>' : ''}
       </div>
       <div class="cs2-kpis">
         <div class="cs2-kpi"><b>${fmtOpt(lat.gameReportedLossPct, '%')}</b><span>游戏报告丢包</span></div>
@@ -446,15 +458,18 @@ export function mount(root) {
         <div class="cs2-kpi"><b>${lat.commandDropCount ?? '不可用'}</b><span>操作指令遗漏</span></div>
         <div class="cs2-kpi"><b>${lat.udpPpsIn != null ? `${lat.udpPpsIn} / ${lat.udpPpsOut}` : '不可用'}</b><span>UDP 收 / 发 PPS</span></div>
         <div class="cs2-kpi"><b>${fmtOpt(lat.udpIatJitterMs, ' ms')}</b><span>UDP 到达间隔抖动</span></div>
-        <div class="cs2-kpi"><b>${lat.udpIatAnomalyCount ?? 0}</b><span>UDP 到达间隔异常次数</span></div>
-        <div class="cs2-kpi"><b>${fmtOpt(lat.probeLossPct, '%')}</b><span>主动探测丢包（≠游戏丢包）</span></div>
+        <div class="cs2-kpi"><b>${lat.udpIatAnomalyCount ?? '不可用'}</b><span>UDP 到达间隔异常次数</span></div>
+        <div class="cs2-kpi"><b>${probeLossHtml}</b><span>主动探测丢包（≠游戏丢包）</span></div>
       </div>`);
+
+    const copyCon = $('#gCopyCon', root);
+    if (copyCon) copyCon.onclick = () => copyText('-condebug');
 
     const cands = s.candidates || [];
     $('#candCount', root).textContent = `${cands.length} 个候选`;
     setHtml($('#cs2Cands', root), cands.length
       ? `<table><thead><tr><th class="l">IP:端口</th><th class="l">类型</th><th>置信度</th><th>PPS (收/发)</th><th>UDP IAT 抖动/最大</th><th class="l">运营商/ASN</th><th class="l">识别依据</th></tr></thead><tbody>${cands.map(c => `
-        <tr><td class="l mono">${esc(c.ip)}:${c.port}</td><td class="l">${c.isSdr ? '<span class="cs2-tag-sdr">SDR 中继</span>' : esc(EP_TYPE_ZH[c.type] || c.type)}</td>
+        <tr><td class="l mono">${esc(c.ip)}:${c.port}</td><td class="l">${c.isSdr ? '<span class="cs2-tag-sdr">SDR 中继</span>' : esc(EP_TYPE_ZH[EP_TYPES[c.type] ?? c.type] || "待确认")}</td>
         <td>${c.confidence}%</td><td>${c.ppsIn}/${c.ppsOut}</td><td>${fmtOpt(c.udpIatJitterMs)} / ${fmtOpt(c.udpIatMaxGapMs)} ms</td>
         <td class="l mute">${esc([c.asn, c.isp, c.region].filter(Boolean).join(' · ') || '未知')}</td>
         <td class="l mute" style="white-space:normal;max-width:320px;font-size:12px">${esc((c.evidence || []).join('；'))}</td></tr>`).join('')}</tbody></table>`

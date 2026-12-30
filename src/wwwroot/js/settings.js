@@ -176,9 +176,12 @@ export function mount(root) {
           </div>
         </div>
 
-        <div>
-          <div class="apple-group-title">CS2 异常判定阈值与探测参数</div>
-          <div class="panel"><div class="bd col">
+        <details class="panel apple-fold">
+          <summary class="hd">
+            <svg class="fold-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 4l4 4-4 4"/></svg>
+            <h3>高级设置 · CS2 异常阈值与探测参数</h3>
+          </summary>
+          <div class="bd col">
             <div class="fgrid">
               <label class="f">监测采样间隔 (ms)<input id="cs2Int" type="number" min="1000" max="10000" value="${cs2.sampleIntervalMs}"></label>
               <label class="f">闲置轮询间隔 (ms)<input id="cs2Idle" type="number" min="1000" max="15000" value="${cs2.idlePollMs}"></label>
@@ -198,8 +201,8 @@ export function mount(root) {
               <span class="spacer"></span>
               <button type="button" class="sm pill" id="btnResetCs2Defaults">恢复推荐默认值</button>
             </div>
-          </div></div>
-        </div>
+          </div>
+        </details>
       </div>
 
       <!-- Tab 4: 高级与关于（保留原版 TraceMe 全部功能） -->
