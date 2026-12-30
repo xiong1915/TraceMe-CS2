@@ -1,3 +1,4 @@
+import { eventText, eventType } from './util.js';
 import { get, post, put, del } from './api.js';
 import {
   $, $$, esc, fmtMs, fmtPct, fmtTime, fmtDuration, latClass, lossClass, mosClass, mosFrom, now, store, toast, menu, popover,
@@ -83,39 +84,39 @@ export function mount(root, id) {
     const paused = s.status === 'paused' || s.status === 'stopped';
     $('#head', root).innerHTML = `
       <a href="#/" class="ghost" style="padding:4px 8px" aria-label="Back to summary">←</a>
-      <div class="grow" style="min-width:200px"><h2 style="font-size:19px">${esc(s.displayName)} <span class="badge">${esc(s.method)}${s.agent ? ' · remote agent' : ''}</span>
+      <div class="grow" style="min-width:200px"><h2 style="font-size:19px">${esc(s.displayName)} <span class="badge">${esc(s.method.toUpperCase())}${s.agent ? ' · 远程代理' : ''}</span>
         ${paused ? `<span class="badge plain">${s.status}</span>` : ''}</h2>
-        <div class="mute mono">${esc(s.host)}${s.address && s.address !== s.host ? ' → ' + esc(s.address) : ''}${s.source ? '  ·  from ' + esc(s.source) : ''}${s.destHop ? '  ·  ' + s.destHop + ' hops' : ''}</div></div>
+        <div class="mute mono">${esc(s.host)}${s.address && s.address !== s.host ? ' → ' + esc(s.address) : ''}${s.source ? '  ·  来源 ' + esc(s.source) : ''}${s.destHop ? '  ·  ' + s.destHop + ' 跳' : ''}</div></div>
       <button id="bPause">${paused ? '▶ Resume' : '❚❚ Pause'}</button>
-      <button id="bNow" title="Run a trace immediately" ${paused ? 'disabled' : ''}>Trace now</button>
-      <button id="bReset" title="Restart session statistics">Reset stats</button>
-      <button id="bExport">Export ▾</button>
-      <button id="bEdit">Settings</button>`;
+      <button id="bNow" title="立即执行一次路由追踪" ${paused ? 'disabled' : ''}>立即追踪</button>
+      <button id="bReset" title="重新统计本次会话">重置统计</button>
+      <button id="bExport">导出 ▾</button>
+      <button id="bEdit">设置</button>`;
     $('#bPause', root).onclick = () => post(`/targets/${id}/pause`, { paused: !paused });
     $('#bNow', root).onclick = () => post(`/targets/${id}/trace-now`);
     $('#bReset', root).onclick = () => { sel = selStats = null; post(`/targets/${id}/reset`); renderScope(); };
     $('#bEdit', root).onclick = async () => { const r = await targetDialog(snap); if (r?.deleted) location.hash = '#/'; };
     $('#bExport', root).onclick = e => menu(e.currentTarget, [
-      { label: 'CSV (selection or visible range)', fn: () => { const r = sel || range(); location.href = `/api/targets/${id}/export.csv?from=${r.from}&to=${r.to}`; } },
-      { label: 'Timeline image (PNG)', fn: async () => download(`traceme-${snap.displayName.replace(/\W+/g, '_')}-hop${selHop}.png`, await tl.toPng(`${snap.displayName} — hop ${selHop}`)) },
-      { label: 'Path as text (copy)', fn: () => copyText(pathText()) },
-      { label: 'Snapshot (JSON)', fn: () => download(`traceme-${snap.displayName.replace(/\W+/g, '_')}.json`, JSON.stringify(snap, null, 2), 'application/json') },
+      { label: '导出 CSV（选区或可见范围）', fn: () => { const r = sel || range(); location.href = `/api/targets/${id}/export.csv?from=${r.from}&to=${r.to}`; } },
+      { label: '时间轴图片（PNG）', fn: async () => download(`traceme-${snap.displayName.replace(/\W+/g, '_')}-hop${selHop}.png`, await tl.toPng(`${snap.displayName} — hop ${selHop}`)) },
+      { label: '复制路由文本', fn: () => copyText(pathText()) },
+      { label: '数据快照（JSON）', fn: () => download(`traceme-${snap.displayName.replace(/\W+/g, '_')}.json`, JSON.stringify(snap, null, 2), 'application/json') },
     ]);
   }
 
   function pathText() {
     const rows = rowsNow();
     return `TraceMe — ${snap.displayName} (${snap.method.toUpperCase()}) ${new Date().toLocaleString()}\n` +
-      'Hop  Host                                      Sent  Loss%   Avg    Min    Max   Jitter\n' +
+      '跳数 主机                                      发送  丢包%   平均   最低   最高  抖动\n' +
       rows.map(h => `${String(h.hop).padStart(3)}  ${(h.name ? h.name + ' [' + h.address + ']' : h.address || '*').padEnd(40)}  ${String(h.sent).padStart(4)}  ${String(fmtPct(h.lossPct, 1)).padStart(6)}  ${String(fmtMs(h.avg)).padStart(5)}  ${String(fmtMs(h.min)).padStart(5)}  ${String(fmtMs(h.max)).padStart(5)}  ${String(fmtMs(h.jitter)).padStart(5)}`).join('\n');
   }
 
   function renderNotices() {
     const s = snap, out = [];
-    if (s.error) out.push(`<div class="banner err"><span class="grow"><b>Error:</b> ${esc(s.error)}</span></div>`);
-    if (s.warning) out.push(`<div class="banner"><span class="grow">${esc(s.warning)}</span>${store.system.elevated ? '' : '<button id="nElev">Restart as administrator</button>'}</div>`);
-    if (s.status === 'stopped') out.push('<div class="banner"><span class="grow">Tracing stopped automatically (auto-stop condition reached).</span><button id="nResume">Resume</button></div>');
-    if (s.alerts?.length) out.push(`<div class="banner err"><span class="grow"><b>Active alerts:</b> ${s.alerts.map(a => `${esc(a.rule)} (hop ${a.hop})`).join(', ')}</span></div>`);
+    if (s.error) out.push(`<div class="banner err"><span class="grow"><b>错误：</b> ${esc(s.error)}</span></div>`);
+    if (s.warning) out.push(`<div class="banner"><span class="grow">${esc(s.warning)}</span>${store.system.elevated ? '' : '<button id="nElev">以管理员身份重启</button>'}</div>`);
+    if (s.status === 'stopped') out.push('<div class="banner"><span class="grow">已达到自动停止条件，追踪已停止。</span><button id="nResume">继续</button></div>');
+    if (s.alerts?.length) out.push(`<div class="banner err"><span class="grow"><b>当前告警：</b> ${s.alerts.map(a => `${esc(a.rule)} (hop ${a.hop})`).join(', ')}</span></div>`);
     const host = $('#notices', root); host.innerHTML = out.join('');
     $('#nElev', host)?.addEventListener('click', elevate);
     $('#nResume', host)?.addEventListener('click', () => post(`/targets/${id}/pause`, { paused: false }));
@@ -126,31 +127,31 @@ export function mount(root, id) {
     const mos = sel ? mosFrom(d?.avg, d?.jitter, d?.lossPct ?? 0) : snap.mos;
     const item = (v, l, c = '') => `<div class="s"><b class="${c}">${v}</b><span>${l}</span></div>`;
     $('#strip', root).innerHTML = d ? [
-      item(fmtMs(d.avg), 'avg latency (ms)', latClass(d.avg)), item(fmtMs(d.min), 'min'), item(fmtMs(d.max), 'max'),
-      item(fmtMs(d.jitter), 'jitter (ms)'), item(fmtPct(d.lossPct), 'packet loss', lossClass(d.lossPct)),
-      item(mos ?? '–', 'MOS', mosClass(mos)), item(rows.length, 'hops'), item(d.sent.toLocaleString(), 'samples'),
-    ].join('') : '<div class="mute">Waiting for the first replies…</div>';
+      item(fmtMs(d.avg), '平均延迟 (ms)', latClass(d.avg)), item(fmtMs(d.min), '最低'), item(fmtMs(d.max), '最高'),
+      item(fmtMs(d.jitter), '抖动 (ms)'), item(fmtPct(d.lossPct), '丢包率', lossClass(d.lossPct)),
+      item(mos ?? '–', 'MOS', mosClass(mos)), item(rows.length, '跳数'), item(d.sent.toLocaleString(), '样本数'),
+    ].join('') : '<div class="mute">正在等待首次响应…</div>';
   }
 
   function renderScope() {
     const el = $('#scope', root);
     el.innerHTML = sel
-      ? `Selection <b>${fmtTime(sel.from)} – ${fmtTime(sel.to)}</b> (${fmtDuration(sel.to - sel.from)}) <button class="sm" id="scopeClr">✕ back to live</button>`
-      : `Live statistics since ${fmtTime(snap?.sessionStart ?? Date.now())}`;
+      ? `所选时段 <b>${fmtTime(sel.from)} – ${fmtTime(sel.to)}</b> (${fmtDuration(sel.to - sel.from)}) <button class="sm" id="scopeClr">✕ 返回实时监测</button>`
+      : `实时统计起点 ${fmtTime(snap?.sessionStart ?? Date.now())}`;
     $('#scopeClr', el)?.addEventListener('click', () => onSelectRange(null));
     $('#zoomSel', root).hidden = $('#clrSel', root).hidden = !sel;
   }
 
   function cell(h, c, ctx) {
     switch (c.k) {
-      case 'hop': return `<td>${h.hop}${h.hop === snap.destHop ? ' <span title="Destination" class="mute">●</span>' : ''}</td>`;
+      case 'hop': return `<td>${h.hop}${h.hop === snap.destHop ? ' <span title="目标地址" class="mute">●</span>' : ''}</td>`;
       case 'host': {
-        if (!h.address) return '<td class="l mute">no response</td>';
-        const flag = h.routeChanged ? ` <span class="warn" title="Answered by several addresses:\n${esc(h.addresses.join('\n'))}">⚠ ${h.addresses.length} paths</span>` : '';
+        if (!h.address) return '<td class="l mute">无响应</td>';
+        const flag = h.routeChanged ? ` <span class="warn" title="多个地址响应：\n${esc(h.addresses.join('\n'))}">⚠ ${h.addresses.length} 条路径</span>` : '';
         const det = h.detail && h.hop === snap.destHop ? ` <span class="mute" title="${esc(h.detail)}">(${esc(h.detail.split(' (')[0])})</span>` : '';
         return `<td class="l"><div class="hostcell">${h.name ? `<span>${esc(h.name)}</span><span class="ip mono">${esc(h.address)}</span>` : `<span class="mono">${esc(h.address)}</span>`}${flag}${det}</div></td>`;
       }
-      case 'asn': return `<td class="l mute">${h.asn ? esc(h.asn.private ? 'Private network' : [h.asn.asn, h.asn.name, h.asn.country].filter(Boolean).join(' · ')) : ''}</td>`;
+      case 'asn': return `<td class="l mute">${h.asn ? esc(h.asn.private ? '专用网络' : [h.asn.asn, h.asn.name, h.asn.country].filter(Boolean).join(' · ')) : ''}</td>`;
       case 'sent': return `<td>${h.sent}</td>`;
       case 'avg': return `<td><span class="lat ${latClass(h.avg)}">${fmtMs(h.avg)}</span></td>`;
       case 'min': return `<td>${fmtMs(h.min)}</td>`;
@@ -161,7 +162,7 @@ export function mount(root, id) {
       case 'band': {
         if (h.avg == null) return '<td><span class="band"></span></td>';
         const l = h.min / ctx.max * 100, w = Math.max((h.max - h.min) / ctx.max * 100, .8), a = h.avg / ctx.max * 100;
-        return `<td><span class="band" title="min ${fmtMs(h.min)} · avg ${fmtMs(h.avg)} · max ${fmtMs(h.max)} ms"><i style="left:${l}%;width:${w}%"></i><u style="left:${a}%"></u></span></td>`;
+        return `<td><span class="band" title="最低 ${fmtMs(h.min)} · 平均 ${fmtMs(h.avg)} · 最高 ${fmtMs(h.max)} ms"><i style="left:${l}%;width:${w}%"></i><u style="left:${a}%"></u></span></td>`;
       }
       case 'spark': return `<td><canvas data-spark="${h.hop}" style="width:110px;height:22px"></canvas></td>`;
       default: {
@@ -178,13 +179,13 @@ export function mount(root, id) {
     const max = Math.max(20, ...rows.map(h => h.max || 0)) * 1.05;
     const ctx = { max };
     if (sel && selStats && rows.every(h => h.sent === 0)) {
-      $('#tbl', root).innerHTML = `<div class="empty"><h2>No samples in this period</h2>Nothing was recorded between ${fmtTime(sel.from)} and ${fmtTime(sel.to)}. Drag over a period that has data, or <button class="sm" id="emptyClr">go back to live</button>.</div>`;
+      $('#tbl', root).innerHTML = `<div class="empty"><h2>此时段没有样本</h2>未记录到数据，时段为 ${fmtTime(sel.from)} 至 ${fmtTime(sel.to)}。请拖选有数据的时段，或 <button class="sm" id="emptyClr">返回实时监测</button>.</div>`;
       $('#emptyClr', root).onclick = () => onSelectRange(null);
       return;
     }
     const head = `<thead><tr>${vc.map(c => `<th class="${c.cls || ''} k-${colClass(c)}">${esc(c.label)}</th>`).join('')}<th></th></tr></thead>`;
     const body = rows.map(h => `<tr data-hop="${h.hop}" tabindex="0" class="${h.hop === selHop ? 'sel' : ''} ${h.address ? '' : 'noresp'}">${vc.map(c => cell(h, c, ctx)).join('')}<td><button class="ghost sm rowmenu" data-menu="${h.hop}" aria-label="Hop ${h.hop} actions">⋯</button></td></tr>`).join('');
-    $('#tbl', root).innerHTML = `<table>${head}<tbody>${body || `<tr><td colspan="${vc.length + 1}" class="empty">Waiting for the first trace to complete…</td></tr>`}</tbody></table>`;
+    $('#tbl', root).innerHTML = `<table>${head}<tbody>${body || `<tr><td colspan="${vc.length + 1}" class="empty">正在等待首次追踪完成…</td></tr>`}</tbody></table>`;
     // Column classes let the stylesheet drop the less important columns on a phone.
     $$('#tbl tbody tr[data-hop]', root).forEach(tr => vc.forEach((c, i) => tr.children[i]?.classList.add('k-' + colClass(c))));
     const sparkMax = Math.max(10, ...(snap?.hops || []).flatMap(h => h.series.filter(v => v != null))) * 1.1;
@@ -209,7 +210,7 @@ export function mount(root, id) {
 
   function updateTitle() {
     const h = (snap.hops || []).find(x => x.hop === selHop);
-    $('#tlTitle', root).textContent = h ? `Hop ${selHop} — ${h.name || h.address || 'no response'}${h.hop === snap.destHop ? ' (destination)' : ''}` : 'Timeline';
+    $('#tlTitle', root).textContent = h ? `第 ${selHop} 跳 — ${h.name || h.address || '无响应'}${h.hop === snap.destHop ? '（目标）' : ''}` : '时间轴';
   }
 
   // ------------------------------------------------------------------ timeline & selection
@@ -242,10 +243,10 @@ export function mount(root, id) {
 
   $('#addComment', root).onclick = async () => {
     const t = sel ? sel.from : now();
-    const r = await openDialog(`<div class="hd"><h2>Add comment</h2></div><div class="bd">
-      <p class="mute">Marks ${fmtTime(t, true)} on the timeline of <b>${esc(snap.displayName)}</b>.</p>
-      <label class="f">Comment<textarea name="text" rows="3" maxlength="2000" required autofocus></textarea></label></div>
-      <div class="ft"><button value="cancel" formnovalidate>Cancel</button><button class="primary" value="ok">Add</button></div>`,
+    const r = await openDialog(`<div class="hd"><h2>添加备注</h2></div><div class="bd">
+      <p class="mute">标记 ${fmtTime(t, true)}，所属时间轴为 <b>${esc(snap.displayName)}</b>.</p>
+      <label class="f">备注<textarea name="text" rows="3" maxlength="2000" required autofocus></textarea></label></div>
+      <div class="ft"><button value="cancel" formnovalidate>取消</button><button class="primary" value="ok">添加</button></div>`,
       { onSubmit: async fd => post(`/targets/${id}/comments`, { text: fd.get('text'), t }) });
     if (r) { loadTimeline(); if (tab === 'comments') loadTab(); }
   };
@@ -257,7 +258,7 @@ export function mount(root, id) {
       const q = sel ? `from=${sel.from}&to=${sel.to}` : 'window=300';
       const d = await get(`/targets/${id}/diagnosis?${q}`);
       if (dead) return;
-      $('#diag', root).innerHTML = verdictCard(d, { title: sel ? `Diagnosis for the selected period (${fmtTime(sel.from)} – ${fmtTime(sel.to)})` : 'Diagnosis — last 5 minutes' })
+      $('#diag', root).innerHTML = verdictCard(d, { title: sel ? `所选时段诊断 (${fmtTime(sel.from)} – ${fmtTime(sel.to)})` : '诊断 · 最近 5 分钟' })
         + `<div class="panel" style="margin-top:10px;padding:10px 14px">${pathStrip(d)}</div>`;
     } catch { /* the target may have been removed */ }
   }
@@ -270,31 +271,31 @@ export function mount(root, id) {
     try {
       if (tab === 'events') {
         const ev = await get(`/events?tid=${id}&limit=100`);
-        host.innerHTML = ev.length ? `<div class="list">${ev.map(e => `<div class="item"><span class="sev ${e.severity}"></span><span class="t">${fmtTime(e.t, true)}</span><span class="grow">${esc(e.message)}</span><span class="badge plain">${esc(e.type)}</span></div>`).join('')}</div>` : '<div class="empty">No events yet. Alerts, route changes and errors for this target appear here.</div>';
+        host.innerHTML = ev.length ? `<div class="list">${ev.map(e => `<div class="item"><span class="sev ${e.severity}"></span><span class="t">${fmtTime(e.t, true)}</span><span class="grow">${esc(eventText(e))}</span><span class="badge plain">${esc(eventType(e.type))}</span></div>`).join('')}</div>` : '<div class="empty">暂无事件。此处会显示告警、路由变化和错误。</div>';
       } else if (tab === 'routes') {
         const from = now() - 7 * 86400e3, paths = await get(`/targets/${id}/routes?from=${from}&to=${now()}`);
-        if (!paths.length) { host.innerHTML = '<div class="empty">No route recorded yet.</div>'; return; }
+        if (!paths.length) { host.innerHTML = '<div class="empty">尚无路由记录。</div>'; return; }
         const items = paths.map((p, i) => {
           const prev = paths[i - 1];
           const chips = p.hops.filter(h => h.addr || (prev && prev.hops[h.hop - 1]?.addr)).map(h => {
             const was = prev?.hops[h.hop - 1]?.addr; const diff = prev && was !== h.addr;
             return `<span class="${diff ? 'diff' : ''}" title="${diff ? 'was ' + esc(was || 'none') : ''}">${h.hop}: ${esc(h.name || h.addr || '–')}</span>`;
           }).join('');
-          return `<div class="item"><span class="t">${fmtTime(p.t, true)}</span><div class="path grow">${chips}</div>${!prev ? '<span class="badge plain">first seen</span>' : ''}</div>`;
+          return `<div class="item"><span class="t">${fmtTime(p.t, true)}</span><div class="path grow">${chips}</div>${!prev ? '<span class="badge plain">首次出现</span>' : ''}</div>`;
         }).reverse();
-        host.innerHTML = `<div class="list">${items.join('')}</div><div class="mute" style="padding:8px 14px">Highlighted hops differ from the previous recorded path (last 7 days). Per-flow load balancing can make this change between probes.</div>`;
+        host.innerHTML = `<div class="list">${items.join('')}</div><div class="mute" style="padding:8px 14px">高亮跳点与上一条路由记录不同（最近 7 天）。按流负载均衡也可能造成路径变化。</div>`;
       } else if (tab === 'comments') {
         const from = now() - 30 * 86400e3, cs = await get(`/targets/${id}/comments?from=${from}&to=${now() + 60e3}`);
-        host.innerHTML = cs.length ? `<div class="list">${cs.slice().reverse().map(c => `<div class="item"><span class="t">${fmtTime(c.t, true)}</span><span class="grow">${esc(c.text)}</span><button class="ghost sm" data-del="${c.id}" aria-label="Delete comment">✕</button></div>`).join('')}</div>` : '<div class="empty">No comments. Use “+ Comment” to mark something on the timeline.</div>';
+        host.innerHTML = cs.length ? `<div class="list">${cs.slice().reverse().map(c => `<div class="item"><span class="t">${fmtTime(c.t, true)}</span><span class="grow">${esc(c.text)}</span><button class="ghost sm" data-del="${c.id}" aria-label="Delete comment">✕</button></div>`).join('')}</div>` : '<div class="empty">暂无备注。点击“添加备注”可在时间轴上做标记。</div>';
         host.onclick = async e => { const b = e.target.closest('[data-del]'); if (b) { await del(`/targets/${id}/comments/${b.dataset.del}`); loadTab(); loadTimeline(); } };
       } else {
         const c = snap.config, kv = (k, v) => `<tr><td class="l mute">${k}</td><td class="l">${v}</td></tr>`;
         host.innerHTML = `<div class="bd"><table style="max-width:640px"><tbody>
-          ${kv('Host', esc(c.host))}${kv('Resolved address', esc(snap.address || '–'))}${kv('Source address', esc(snap.source || 'automatic'))}
-          ${kv('Method', esc(c.method.toUpperCase()) + (c.method !== 'icmp' ? ` · port ${c.port || (c.method === 'udp' ? 33434 : 80)}` : ''))}
-          ${kv('Trace interval', c.intervalMs + ' ms')}${kv('Timeout', c.timeoutMs + ' ms')}${kv('Hops', `${c.startHop} – ${c.maxHops}`)}
-          ${kv('Packet size', c.packetSize + ' bytes')}${kv('Inter-hop delay', c.interHopDelayMs + ' ms')}${kv('TOS', c.tos)}
-          ${kv('Remote agent', c.agentUrl ? esc(c.agentUrl) : 'none')}${kv('Session started', fmtTime(snap.sessionStart, true))}${kv('Traces this run', snap.round)}
+          ${kv('主机', esc(c.host))}${kv('解析地址', esc(snap.address || '–'))}${kv('源地址', esc(snap.source || '自动'))}
+          ${kv('探测方式', esc(c.method.toUpperCase()) + (c.method !== 'icmp' ? ` · 端口 ${c.port || (c.method === 'udp' ? 33434 : 80)}` : ''))}
+          ${kv('追踪间隔', c.intervalMs + ' ms')}${kv('超时', c.timeoutMs + ' ms')}${kv('跳数', `${c.startHop} – ${c.maxHops}`)}
+          ${kv('数据包大小', c.packetSize + ' bytes')}${kv('逐跳间隔', c.interHopDelayMs + ' ms')}${kv('TOS', c.tos)}
+          ${kv('远程代理', c.agentUrl ? esc(c.agentUrl) : 'none')}${kv('会话开始时间', fmtTime(snap.sessionStart, true))}${kv('本次追踪次数', snap.round)}
           </tbody></table></div>`;
       }
     } catch (e) { host.innerHTML = `<div class="empty bad">${esc(e.message)}</div>`; }
@@ -320,24 +321,24 @@ export function mount(root, id) {
     const h = (snap.hops || []).find(x => x.hop === hop); if (!h) return;
     const ip = h.address;
     menu(anchor, [
-      { label: `Show hop ${hop} timeline`, fn: () => selectHop(hop) },
+      { label: `查看第 ${hop} 跳时间轴`, fn: () => selectHop(hop) },
       { sep: true },
-      { label: 'Copy IP address', disabled: !ip, fn: () => copyText(ip) },
-      { label: 'Copy host name', disabled: !h.name, fn: () => copyText(h.name) },
-      { label: 'Look up AS / owner (Team Cymru)…', disabled: !ip, fn: () => lookupAsn(ip) },
-      { label: 'Set a custom name…', disabled: !ip, fn: () => setAlias(ip, h.name) },
+      { label: '复制 IP 地址', disabled: !ip, fn: () => copyText(ip) },
+      { label: '复制主机名', disabled: !h.name, fn: () => copyText(h.name) },
+      { label: '查询自治系统和归属（Team Cymru）…', disabled: !ip, fn: () => lookupAsn(ip) },
+      { label: '设置自定义名称…', disabled: !ip, fn: () => setAlias(ip, h.name) },
       { sep: true },
-      { label: 'Trace this hop as a target', disabled: !ip, fn: async () => { const r = await post('/targets', { host: ip, method: 'icmp' }); toast('Tracing ' + ip); location.hash = '#/t/' + r.id; } },
-      { label: 'Create alert for this hop…', fn: () => alertDialog(null, { scope: 'hop', hop, targetId: id, name: `${snap.displayName} hop ${hop}` }) },
+      { label: '追踪此跳点', disabled: !ip, fn: async () => { const r = await post('/targets', { host: ip, method: 'icmp' }); toast('正在追踪 ' + ip); location.hash = '#/t/' + r.id; } },
+      { label: '为此跳点创建告警…', fn: () => alertDialog(null, { scope: 'hop', hop, targetId: id, name: `${snap.displayName} 第 ${hop} 跳` }) },
     ]);
   }
   async function lookupAsn(ip) {
-    if (!confirm(`Send ${ip} to Team Cymru's whois service to look up the AS owner?`)) return;
-    try { const r = await get('/asn?ip=' + encodeURIComponent(ip)); toast(r.private ? `${ip}: private network` : `${ip}: ${r.asn ?? '?'} · ${r.name ?? ''} · ${r.country ?? ''} · ${r.prefix ?? ''}`, 'info', 12000); }
+    if (!confirm(`将 ${ip} 发送至 Team Cymru 的归属查询服务以查询自治系统所有者？`)) return;
+    try { const r = await get('/asn?ip=' + encodeURIComponent(ip)); toast(r.private ? `${ip}：专用网络` : `${ip}: ${r.asn ?? '?'} · ${r.name ?? ''} · ${r.country ?? ''} · ${r.prefix ?? ''}`, 'info', 12000); }
     catch (e) { toast(e.message, 'warn'); }
   }
   async function setAlias(ip, cur) {
-    const name = prompt(`Name for ${ip} (empty removes it):`, cur || '');
+    const name = prompt(`为 ${ip} 设置别名（留空删除）`, cur || '');
     if (name === null) return;
     const s = await get('/settings');
     if (name.trim()) s.aliases[ip] = name.trim(); else delete s.aliases[ip];

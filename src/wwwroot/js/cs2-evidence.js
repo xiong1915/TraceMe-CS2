@@ -1,5 +1,5 @@
 import { get, del } from './api.js';
-import { $, esc, fmtTime, toast, openDialog } from './util.js';
+import { $, esc, fmtTime, toast, openDialog, openMatchReport } from './util.js';
 
 const fmtOpt = (v, s = '', d = 1) => v == null ? '不可用' : Number(v).toFixed(d) + s;
 
@@ -26,20 +26,23 @@ export function mount(root) {
       <input id="eIp" placeholder="服务器 IP" style="width:140px;border-radius:999px">
       <input id="eMatch" placeholder="对局 ID" style="width:130px;border-radius:999px">
       <button type="button" class="primary sm pill" id="eQuery">检索</button>
+      <button class="sm" id="eClear">查看全部异常</button>
     </div>
 
     <div class="panel flush"><div id="evTbl"></div></div>`;
 
+  let sequence = 0;
   async function load() {
+    const token = ++sequence;
     const q = new URLSearchParams();
     if (filterMode === 'critical' || filterMode === 'warn') q.set('severity', filterMode);
     if (filterMode === 'manual') q.set('manual', 'true');
     const ty = $('#eType', root).value.trim(), ip = $('#eIp', root).value.trim(), mid = $('#eMatch', root).value.trim();
     if (ty) q.set('type', ty); if (ip) q.set('ip', ip); if (mid) q.set('matchId', mid);
     try {
-      items = await get('/cs2/anomalies' + (q.toString() ? '?' + q.toString() : ''));
-      if (!dead) render();
-    } catch (e) { if (!dead) $('#evTbl', root).innerHTML = `<div class="empty bad">${esc(e.message)}</div>`; }
+      const rows = await get('/cs2/anomalies' + (q.toString() ? '?' + q.toString() : ''));
+      if (!dead && token === sequence) { items = rows; render(); }
+    } catch (e) { if (!dead && token === sequence) $('#evTbl', root).innerHTML = `<div class="empty bad">${esc(e.message)}</div>`; }
   }
 
   function render() {
@@ -48,32 +51,24 @@ export function mount(root) {
       host.innerHTML = '<div class="empty"><h2>暂无异常或打点证据</h2>游戏内突然卡顿时按 <b>F8</b>，或等待自动异常检测捕获后显示在这里。</div>';
       return;
     }
-    host.innerHTML = `<div style="overflow-x:auto"><table><thead><tr>
-      <th class="l">时间</th>
-      <th class="l">类型</th>
-      <th class="l">严重度</th>
-      <th class="l">服务器</th>
-      <th>持续</th>
-      <th class="l">摘要</th>
-      <th class="l">定位</th>
-      <th class="l">操作</th>
-    </tr></thead><tbody>${items.map(a => `
-      <tr data-id="${esc(a.id)}">
-        <td class="l nowrap">${fmtTime(a.started, true)}</td>
-        <td class="l"><b>${esc(a.type)}</b>${a.isManual ? ' <span class="badge warn">手动</span>' : ''}</td>
-        <td class="l"><span class="badge ${a.severity === 'critical' ? 'bad' : a.severity === 'warn' ? 'warn' : 'plain'}">${esc(a.severity)}</span></td>
-        <td class="l mono">${esc(a.serverIp || '—')}${a.isSdr ? ' <span class="cs2-tag-sdr">SDR</span>' : ''}</td>
-        <td>${(a.durationMs / 1000).toFixed(1)}s</td>
-        <td class="l" style="white-space:normal;max-width:340px;font-size:12.5px">${esc(a.summary)}</td>
-        <td class="l">${esc(a.diagnosis?.location || '—')}</td>
-        <td class="l nowrap">
-          <div class="row" style="gap:6px;flex-wrap:nowrap">
-            <button type="button" class="sm" data-act="view">证据对比</button>
-            <a href="/api/cs2/anomalies/${encodeURIComponent(a.id)}/evidence.zip"><button type="button" class="sm">导出 ZIP</button></a>
-            <button type="button" class="sm danger" data-act="del">删除</button>
-          </div>
-        </td>
-      </tr>`).join('')}</tbody></table></div>`;
+    host.innerHTML = items.map(a => `
+      <article class="tm-entry" data-id="${esc(a.id)}">
+        <div class="tm-body">
+          <b>${esc(a.type)}</b>
+          <span class="badge ${a.severity === 'critical' ? 'bad' : a.severity === 'warn' ? 'warn' : 'plain'}">${({critical:'严重',bad:'异常',warn:'警告',info:'提示',ok:'正常'})[a.severity] || '未分级'}</span>
+          ${a.isManual ? '手动标记 · ' : ''}${fmtTime(a.started,true)} · ${fmtOpt(a.durationMs/1000,' 秒')}
+          <div>${esc(a.summary)}</div>
+          <div class="mute">${esc(a.serverIp || '地址未知')} ${a.isSdr?'SDR 中继':''} · ${esc(a.diagnosis?.location || '暂未定位')}</div>
+        </div>
+        <div class="tm-actions">
+          <button class="primary sm" data-act="view">查看前后对比</button>
+          ${a.matchId ? `<button class="sm" data-act="report" data-match="${esc(a.matchId)}">对局报告</button>` : ''}
+          <details><summary>更多</summary>
+            <a href="/api/cs2/anomalies/${encodeURIComponent(a.id)}/evidence.zip">导出 ZIP</a>
+            <button class="sm danger" data-act="del">删除</button>
+          </details>
+        </div>
+      </article>`).join('');
   }
 
   async function viewEvidence(id) {
@@ -83,7 +78,7 @@ export function mount(root) {
       const html = `<div class="hd"><h2>异常取证详情 — ${esc(a.type)}</h2><span class="spacer"></span><span class="badge plain mono">${esc(a.id)}</span></div>
         <div class="bd">
           <div style="font-size:14px"><b>摘要：</b>${esc(a.summary)}${a.userNote ? `（备注：${esc(a.userNote)}）` : ''}</div>
-          <div class="mute" style="font-size:12.5px">来源：${esc(a.dataSource)} · 采样上下文 ${(a.contextSamples || []).length} 帧 · 日志 ${(a.rawLogLines || []).length} 行${a.pcapFile ? ` · PCAPNG：${esc(a.pcapFile)}` : ''}</div>
+          <div class="mute" style="font-size:12.5px">来源：${esc(({'manual+ringbuffer':'手动标记与滚动缓存','lifecycle+ringbuffer':'对局状态与滚动缓存','console.log+ringbuffer':'游戏日志与滚动缓存','etw+probe':'网络事件与主动探测'})[a.dataSource] || a.dataSource)} · 采样上下文 ${(a.contextSamples || []).length} 帧 · 日志 ${(a.rawLogLines || []).length} 行${a.pcapFile ? ` · PCAPNG：${esc(a.pcapFile)}` : ''}</div>
           <fieldset><legend>异常前 / 期间 / 恢复后对比</legend>
             <table><thead><tr><th class="l">指标</th><th>异常前</th><th>异常期间</th><th>恢复后</th></tr></thead><tbody>
               ${row('主动探测平均延迟', a.before?.avgRttMs, a.during?.avgRttMs, a.after?.avgRttMs, ' ms')}
@@ -114,8 +109,9 @@ export function mount(root) {
 
   root.addEventListener('click', async e => {
     const act = e.target.closest('[data-act]'); if (!act) return;
-    const id = act.closest('tr').dataset.id;
+    const id = act.closest('[data-id]').dataset.id;
     if (act.dataset.act === 'view') viewEvidence(id);
+    else if (act.dataset.act === 'report') openMatchReport(act.dataset.match);
     else if (act.dataset.act === 'del') {
       if (!confirm('确认删除该条异常证据？')) return;
       await del('/cs2/anomalies/' + encodeURIComponent(id));
@@ -129,6 +125,13 @@ export function mount(root) {
     root.querySelectorAll('#evSeg button').forEach(x => x.classList.toggle('on', x === b));
     load();
   };
+  $('#eMatch', root).value = new URLSearchParams(location.hash.split('?')[1]).get('matchId') || '';
+  $('#eClear', root).onclick = () => {
+    history.replaceState(null, '', '#/cs2/evidence');
+    root.querySelectorAll('.apple-toolbar input').forEach(i => i.value = '');
+    $('#evSeg button', root).click();
+  };
+  root.onkeydown = e => { if (e.key === 'Enter' && e.target.matches('input')) load(); };
   $('#eQuery', root).onclick = load;
   $('#eRefresh', root).onclick = load;
   load();

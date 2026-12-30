@@ -1,19 +1,19 @@
 import { get, post } from './api.js';
-import { $, esc, fmtMs, fmtPct, fmtTime, fmtDuration, toast, setHtml, openDialog, copyText } from './util.js';
+import { $, esc, fmtMs, fmtPct, fmtTime, fmtDuration, toast, setHtml, openDialog, copyText, openMatchReport } from './util.js';
 import { elevate } from './forms.js';
 
-const STATE_ZH = {
+export const STATE_ZH = {
   Idle: '待机等待游戏', GameStarted: '游戏已启动', MainMenu: '主菜单', Matching: '匹配中',
   Connecting: '正在连接服务器', Warmup: '热身阶段', LiveMatch: '正式比赛', RoundChanged: '回合切换',
   Disconnected: '连接中断（等待重连）', Reconnecting: '正在重连', MatchEnded: '比赛结束',
   LeftMatch: '已退出比赛', ServerSwitched: '同场换服', GameExited: '游戏已退出'
 };
-const PROBE_ZH = { ok: '正常响应', icmp_restricted: '不响应探测 / ICMP 受限', no_response: '全路径无响应', unknown: '未知' };
+const PROBE_ZH = { ok: '正常响应', bad: '异常', warn: '警告', icmp_restricted: '不响应探测 / ICMP 受限', no_response: '全路径无响应', unknown: '未知' };
 const EP_TYPES = ['Unknown','DirectServer','SdrRelay','SteamService','PerfectWorldBackend','Voice'];
 const EP_TYPE_ZH = { DirectServer: '直连游戏服', SdrRelay: 'Steam SDR 中继', SteamService: 'Steam 服务', Voice: '语音/STUN', PerfectWorldBackend: '完美后台', Unknown: '待确认' };
 const fmtOpt = (v, suf = '', d = 1) => v == null ? '不可用' : Number(v).toFixed(d) + suf;
 
-function drawCurve(canvas, curve) {
+function drawCurve(canvas, curve, pointer, interval) {
   const dpr = window.devicePixelRatio || 1;
   const w = canvas.clientWidth || 720, h = canvas.clientHeight || 230;
   if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
@@ -27,98 +27,118 @@ function drawCurve(canvas, curve) {
   const mute = cs.getPropertyValue('--mute').trim();
   const grid = cs.getPropertyValue('--graph-grid').trim();
   const line = cs.getPropertyValue('--graph-line').trim();
-  const loss = cs.getPropertyValue('--graph-loss').trim();
   const warn = cs.getPropertyValue('--warn').trim();
-  const accent = cs.getPropertyValue('--accent').trim();
   g.font = '11.5px -apple-system,"PingFang SC","Microsoft YaHei UI","Segoe UI",sans-serif';
 
-  if (!curve || curve.length < 2) {
-    g.fillStyle = mute;
-    g.textAlign = 'center';
-    g.font = '13px -apple-system,"PingFang SC","Microsoft YaHei UI","Segoe UI",sans-serif';
-    g.fillText('正在等待趋势样本…', w / 2, h / 2);
+  const latest = curve.at(-1);
+  const clock = $('#trendTime', canvas.parentElement);
+  const values = canvas.parentElement.querySelectorAll('.tm-legend strong');
+  const lossOf = s => s.probeStatus === 'ok' ? s.probeLossPct : null;
+  if (!latest) {
+    values.forEach(el => el.textContent = '—');
+    clock.textContent = '正在等待首个样本';
     return;
   }
-
-  const L = 42, R = 14, T = 28, B = 24, pw = w - L - R, ph = h - T - B;
-  const vals = curve.flatMap(x => [x.probeRttMs, x.probeJitterMs]).filter(v => v != null);
-  const maxRtt = Math.max(30, (vals.length ? Math.max(...vals) : 30) * 1.18);
-  const t0 = curve[0].t, t1 = Math.max(t0 + 1000, curve[curve.length - 1].t);
-  const X = t => L + (t - t0) / (t1 - t0) * pw;
-  const Y = v => T + ph * (1 - Math.min(1, Math.max(0, v / maxRtt)));
-
-  for (let i = 0; i <= 4; i++) {
-    const v = maxRtt * i / 4, y = Math.round(Y(v)) + 0.5;
-    g.strokeStyle = grid;
-    g.lineWidth = 1;
-    g.beginPath(); g.moveTo(L, y); g.lineTo(w - R, y); g.stroke();
-    g.fillStyle = mute; g.textAlign = 'right';
-    g.fillText(Math.round(v), L - 8, y + 4);
-  }
-
-  // 丢包柱与 UDP 间隔异常标记
-  for (const s of curve) {
-    const x = X(s.t);
-    if (s.probeStatus === 'ok' && (s.probeLossPct || 0) > 0) {
-      g.fillStyle = loss;
-      g.globalAlpha = 0.85;
-      const height = Math.max(2, 16 * Math.min(1, s.probeLossPct / 100));
-      g.fillRect(x - 1.5, T - 6 - height, 3, height);
-      g.globalAlpha = 1;
-    }
-    if ((s.udpIatAnomalyCount || 0) > 0) {
-      g.fillStyle = warn;
-      g.fillRect(x - 1, h - B - 7, 2.5, 7);
-    }
-  }
-
-  // 延迟曲线 + 柔和渐变填充
-  let seg = [];
-  const flushSeg = () => {
-    if (seg.length < 2) { seg = []; return; }
-    const grad = g.createLinearGradient(0, T, 0, T + ph);
-    grad.addColorStop(0, accent + '2e');
-    grad.addColorStop(1, accent + '02');
-    g.fillStyle = grad;
-    g.beginPath();
-    g.moveTo(seg[0][0], T + ph);
-    for (const [px, py] of seg) g.lineTo(px, py);
-    g.lineTo(seg[seg.length - 1][0], T + ph);
-    g.closePath();
-    g.fill();
-
-    g.strokeStyle = line;
-    g.lineWidth = 2;
-    g.lineJoin = 'round';
-    g.lineCap = 'round';
-    g.beginPath();
-    g.moveTo(seg[0][0], seg[0][1]);
-    for (let i = 1; i < seg.length; i++) g.lineTo(seg[i][0], seg[i][1]);
-    g.stroke();
-    seg = [];
+  const left = 48, right = w - 14, width = right - left;
+  const start = curve[0].t, span = Math.max(1000, latest.t - start);
+  const X = s => left + (s.t - start) / span * width;
+  const focus = pointer == null ? latest : curve.reduce((a,b) =>
+    Math.abs(X(a) - pointer) < Math.abs(X(b) - pointer) ? a : b);
+  // UDP 统计窗口可能重叠，仅统计出现异常的样本数。
+  const mean = read => {
+    const nums = curve.map(read).filter(Number.isFinite);
+    return nums.length ? nums.reduce((sum,v) => sum+v,0)/nums.length : null;
   };
-  for (const s of curve) {
-    if (s.probeRttMs == null) flushSeg();
-    else seg.push([X(s.t), Y(s.probeRttMs)]);
+  const intervals = curve.filter(s => Number.isFinite(s.udpIatAnomalyCount));
+  const readings = pointer == null ? [
+    fmtOpt(mean(s=>s.probeRttMs),' ms'), fmtOpt(mean(s=>s.probeJitterMs),' ms'),
+    curve.every(s=>s.probeStatus==='icmp_restricted') ? 'ICMP 受限' : fmtOpt(mean(lossOf),'%'),
+    intervals.length ? intervals.filter(s=>s.udpIatAnomalyCount>0).length+' / '+intervals.length : '不可用'
+  ] : [fmtOpt(focus.probeRttMs, ' ms'), fmtOpt(focus.probeJitterMs, ' ms'),
+    focus.probeStatus === 'icmp_restricted' ? 'ICMP 受限' : fmtOpt(lossOf(focus), '%'),
+    fmtOpt(focus.udpIatAnomalyCount, ' 次', 0)];
+  const labels = pointer == null ? ['平均延迟','平均抖动','平均探测丢包','UDP 间隔异常样本'] :
+    ['探测延迟','探测抖动','探测丢包','UDP 间隔异常'];
+  values.forEach((el,i) => {
+    el.parentElement.firstChild.textContent = labels[i];
+    el.textContent = readings[i];
+  });
+  clock.textContent = (pointer == null ? '统计截至 ' : '选中采样 ') + fmtTime(focus.t) + '  ·  ' + curve.length + ' 个样本';
+  const rule = (x,y,x2,y2,color) => {
+    g.beginPath(); g.strokeStyle = color; g.lineWidth = 1;
+    g.moveTo(x,y); g.lineTo(x2,y2); g.stroke();
+  };
+  const ticks = Math.min(Math.floor(span / 1000), Math.max(1, Math.floor(width / 108)));
+  for (let i=0; i<=ticks; i++) {
+    if (i && curve.length === 1) break;
+    const x = left + width*i/ticks;
+    rule(x,10,x,h-28,grid);
+    g.fillStyle = mute; g.textAlign = !i ? 'left' : i === ticks ? 'right' : 'center';
+    g.fillText(fmtTime(start + span*i/ticks),x,h-6);
   }
-  flushSeg();
-
-  // 抖动曲线
-  g.strokeStyle = '#30b0c7';
-  g.lineWidth = 1.4;
-  g.beginPath();
-  let pen = false;
-  for (const s of curve) {
-    if (s.probeJitterMs == null) { pen = false; continue; }
-    if (!pen) { g.moveTo(X(s.t), Y(s.probeJitterMs)); pen = true; }
-    else g.lineTo(X(s.t), Y(s.probeJitterMs));
+  if (pointer != null) {
+    g.setLineDash([4,3]); rule(X(focus),6,X(focus),h-26,mute); g.setLineDash([]);
   }
-  g.stroke();
-
-  g.fillStyle = mute;
-  g.textAlign = 'left'; g.fillText(fmtTime(t0), L, h - 6);
-  g.textAlign = 'right'; g.fillText(fmtTime(t1), w - R, h - 6);
-
+  function dot(x,y,r,color) {
+    g.beginPath(); g.arc(x,y,r,0,Math.PI*2); g.fillStyle = color; g.fill();
+  }
+  function lane(key,label,color,top,bottom,steps) {
+    const valid = curve.filter(s => Number.isFinite(s[key]));
+    const peak = Math.max(0,...valid.map(s => s[key]));
+    const unit = peak > 100 ? 10 : peak > 20 ? 5 : 1;
+    const max = Math.max(unit,Math.ceil(peak*1.12/steps/unit)*unit)*steps;
+    const Y = s => bottom - (bottom-top)*s[key]/max;
+    g.fillStyle = mute; g.textAlign = 'right';
+    g.fillText(label,left-10,(top+bottom)/2+4);
+    for (let i=0;i<=steps;i++) {
+      const y = bottom - (bottom-top)*i/steps;
+      rule(left,y,right,y,grid);
+      if (i !== steps/2 && valid.length) g.fillText(max*i/steps,left-10,y+4);
+    }
+    if (!valid.length) {
+      g.textAlign = 'center'; g.fillText('暂无有效读数',left+width/2,(top+bottom)/2+4);
+      return;
+    }
+    const fill = g.createLinearGradient(0,top,0,bottom);
+    fill.addColorStop(0,color+'48'); fill.addColorStop(1,color+'05');
+    let prev;
+    for (const s of curve) {
+      if (!Number.isFinite(s[key])) { prev = null; continue; }
+      if (!prev || s.t-prev.t > interval*1.6) {
+        dot(X(s),Y(s),2.4,color);
+      } else {
+        g.beginPath(); g.moveTo(X(prev),bottom); g.lineTo(X(prev),Y(prev));
+        g.lineTo(X(s),Y(s)); g.lineTo(X(s),bottom); g.fillStyle = fill; g.fill();
+        g.beginPath(); g.moveTo(X(prev),Y(prev)); g.lineTo(X(s),Y(s));
+        g.lineWidth=2; g.lineCap='round'; g.strokeStyle=color; g.stroke();
+      }
+      prev = s;
+    }
+    if (Number.isFinite(focus[key])) {
+      dot(X(focus),Y(focus),8,color+'30'); dot(X(focus),Y(focus),4,color);
+      dot(X(focus),Y(focus),1.6,'white');
+    }
+    if (peak && width > 250 && pointer == null) {
+      const sample = valid.find(s => s[key] === peak);
+      g.fillStyle=color; g.textAlign=X(sample)>left+width/2?'right':'left';
+      g.fillText('峰值 '+peak.toFixed(1)+' ms',X(sample),Y(sample)-8);
+    }
+  }
+  lane('probeRttMs','延迟',line,22,h-162,4);
+  lane('probeJitterMs','抖动','#30b0c7',h-133,h-81,2);
+  const count = Math.max(1,...curve.map(s=>s.udpIatAnomalyCount || 0));
+  for (const [name,y,color,read,max] of [['丢包',h-55,cs.getPropertyValue('--bad'),lossOf,100],
+      ['间隔',h-30,warn,s=>s.udpIatAnomalyCount,count]]) {
+    g.fillStyle=mute; g.textAlign='right'; g.fillText(name,left-10,y);
+    rule(left,y,right,y,grid);
+    for (const s of curve) {
+      const v = read(s);
+      if (!(v > 0)) continue;
+      g.fillStyle=color;
+      const height = 4+12*Math.min(1,v/max);
+      g.beginPath(); g.roundRect(X(s)-2,y-height,4,height,2); g.fill();
+    }
+  }
 }
 
 function lastMatchCard(m) {
@@ -129,7 +149,8 @@ function lastMatchCard(m) {
       <div class="grow"><strong>${esc(m.map || '地图未知')}</strong>
         <div class="mute">${fmtTime(m.started, true)} · ${m.isSdr ? 'SDR 中继 · ' : ''}${address}</div>
       </div>
-      <a class="tm-report" href="/api/cs2/matches/${encodeURIComponent(m.id)}/report?format=html" target="_blank" rel="noopener">打开报告 ↗</a>
+      <a href="#/cs2/evidence?matchId=${encodeURIComponent(m.id)}">本场异常 ›</a>
+      <button type="button" class="tm-report primary" data-match="${esc(m.id)}">打开报告</button>
     </div>
     <div class="tm-summary">${[['网络质量',esc(m.qualityGrade || '未评级')],['平均探测延迟',fmtOpt(m.avgRttMs,' ms')],['游戏报告丢包',fmtOpt(m.avgGameLossPct,'%')],['异常记录',m.anomalyCount == null ? '不可用' : m.anomalyCount+' 次']].map(([k,v])=>`<div>${k}<strong>${v}</strong></div>`).join('')}</div>`;
 }
@@ -151,7 +172,7 @@ export function mount(root) {
     <div id="cs2Hero" style="margin-bottom:14px"></div>
 
     <section class="panel tm-last" id="tmLast" hidden>
-      <div class="hd"><h3>最近一场</h3><span class="spacer"></span><a href="#/cs2/evidence">异常证据 ›</a><a href="#/cs2/matches">全部对局 ›</a></div>
+      <div class="hd"><h3>最近一场</h3><span class="spacer"></span><a href="#/cs2/matches">全部对局 ›</a></div>
       <div id="tmRecord"></div>
     </section>
     <div id="tmLive" hidden>
@@ -165,7 +186,9 @@ export function mount(root) {
           <button type="button" data-seconds="180" aria-pressed="true">近 3 分钟</button>
         </div>
       </div>
-      <div class="bd" style="padding:12px 16px 14px"><div class="tm-legend"><span>探测延迟 (ms)</span><span>探测抖动 (ms)</span><span>探测丢包 (%)</span><span>UDP 间隔异常</span></div><canvas class="cs2-canvas" id="cs2Chart"></canvas></div>
+      <div class="bd" style="padding:12px 16px 14px"><div class="tm-legend">${['探测延迟','探测抖动','探测丢包','UDP 间隔异常'].map(name => `<span>${name}<strong>—</strong></span>`).join('')}</div>
+        <canvas class="cs2-canvas" id="cs2Chart" aria-label="探测延迟和抖动使用独立刻度，下方分别标出探测丢包和 UDP 间隔异常"></canvas>
+        <div class="tm-footnote"><b id="trendTime"></b><span>移动鼠标查看采样值 · 曲线空白表示缺测 · 间隔异常不代表游戏丢包</span></div></div>
     </div>
 
     <div class="cs2-grid2" style="margin-bottom:14px">
@@ -221,6 +244,11 @@ export function mount(root) {
       </details>
     </div>`;
 
+  $('#tmRecord', root).onclick = e => {
+    const button = e.target.closest('.tm-report');
+    if (button) openMatchReport(button.dataset.match);
+  };
+
   // 自定义 Apple 风格打点弹窗
   $('#btnMark', root).onclick = () => {
     openDialog(`
@@ -267,10 +295,22 @@ export function mount(root) {
     });
   }
 
+  const chart = $('#cs2Chart', root);
+  let pointer = null, frame = 0;
+  function schedulePlot() {
+    if (!frame) frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (!dead && chart.clientWidth) plot();
+    });
+  }
+  chart.onpointermove = e => { pointer = e.offsetX; schedulePlot(); };
+  chart.onpointerleave = () => { pointer = null; schedulePlot(); };
+  const observer = new ResizeObserver(schedulePlot);
+  observer.observe(chart);
   function plot() {
     const curve = snap?.curve || [];
     const from = Math.max(snap?.activeMatch?.started || 0, (curve.at(-1)?.t || 0) - range * 1000);
-    drawCurve($('#cs2Chart', root), curve.filter(x => x.t >= from));
+    drawCurve(chart, curve.filter(x => x.t >= from), pointer, snap?.sampleIntervalMs || 1000);
   }
   $('.tm-range', root).onclick = e => {
     if (!e.target.matches('button')) return;
@@ -390,7 +430,7 @@ export function mount(root) {
       <section class="panel tm-session">
         <div class="cs2-hero-status">
           <div class="grow"><div class="tm-server">${address} ${epBadge}</div>
-            <div class="mute">${esc([p?.region,p?.isp].filter(Boolean).join(' · ') || (p ? '归属待解析' : '正在等待活跃的对局流量'))}
+            <div class="mute">${esc([p?.region,p?.isp].filter(Boolean).map(x=>x==='Private network'?'专用网络':x).join(' · ') || (p ? '归属待解析' : '正在等待活跃的对局流量'))}
             ${m.boundaryUncertain ? ' · 对局边界待确认' : ''}</div></div>
           <span class="badge ${lightCls || 'plain'}">${lightTxt}</span>
         </div>
@@ -471,7 +511,7 @@ export function mount(root) {
       ? `<table><thead><tr><th class="l">IP:端口</th><th class="l">类型</th><th>置信度</th><th>PPS (收/发)</th><th>UDP IAT 抖动/最大</th><th class="l">运营商/ASN</th><th class="l">识别依据</th></tr></thead><tbody>${cands.map(c => `
         <tr><td class="l mono">${esc(c.ip)}:${c.port}</td><td class="l">${c.isSdr ? '<span class="cs2-tag-sdr">SDR 中继</span>' : esc(EP_TYPE_ZH[EP_TYPES[c.type] ?? c.type] || "待确认")}</td>
         <td>${c.confidence}%</td><td>${c.ppsIn}/${c.ppsOut}</td><td>${fmtOpt(c.udpIatJitterMs)} / ${fmtOpt(c.udpIatMaxGapMs)} ms</td>
-        <td class="l mute">${esc([c.asn, c.isp, c.region].filter(Boolean).join(' · ') || '未知')}</td>
+        <td class="l mute">${esc([c.asn, c.isp, c.region].filter(Boolean).map(x=>x==='Private network'?'专用网络':x).join(' · ') || '未知')}</td>
         <td class="l mute" style="white-space:normal;max-width:320px;font-size:12px">${esc((c.evidence || []).join('；'))}</td></tr>`).join('')}</tbody></table>`
       : '<div class="empty" style="padding:22px">当前无活跃候选端点（需要管理员权限开启 ETW 且 cs2.exe 产生公网 UDP 流量）。</div>');
 
@@ -479,8 +519,8 @@ export function mount(root) {
     setHtml($('#cs2Route', root), rt?.hops?.length
       ? `<table><thead><tr><th>跳数</th><th class="l">IP 地址</th><th class="l">归属/运营商/ASN</th><th>均值 ms</th><th>最新 ms</th><th>探测丢包</th><th class="l">状态</th></tr></thead><tbody>${rt.hops.map(h => `
         <tr class="${h.ip ? '' : 'noresp'}"><td>${h.hop}</td><td class="l mono">${esc(h.ip || '无回应 (*)')}</td>
-        <td class="l mute">${esc([h.asn, h.isp, h.region].filter(Boolean).join(' · ') || '—')}</td>
-        <td>${fmtMs(h.avgMs)}</td><td>${fmtMs(h.lastMs)}</td><td>${fmtPct(h.lossPct)}</td><td class="l">${esc(PROBE_ZH[h.status] || h.status)}</td></tr>`).join('')}</tbody></table>`
+        <td class="l mute">${esc([h.asn, h.isp, h.region].filter(Boolean).map(x=>x==='Private network'?'专用网络':x).join(' · ') || '—')}</td>
+        <td>${fmtMs(h.avgMs)}</td><td>${fmtMs(h.lastMs)}</td><td>${h.status === 'no_response' ? '—' : fmtPct(h.lossPct)}</td><td class="l">${esc(PROBE_ZH[h.status] || h.status)}</td></tr>`).join('')}</tbody></table>`
       : '<div class="empty" style="padding:22px">暂无逐跳路由数据（锁定 CS2 对局服务器后自动追踪）。</div>');
   }
 
@@ -488,5 +528,5 @@ export function mount(root) {
   document.addEventListener('tm-cs2-mark', onMark);
   load();
   timer = setInterval(() => { if (!document.hidden) load(); }, 2000);
-  return { destroy() { dead = true; clearInterval(timer); document.removeEventListener('tm-cs2-mark', onMark); } };
+  return { destroy() { dead = true; clearInterval(timer); observer.disconnect(); cancelAnimationFrame(frame); document.removeEventListener('tm-cs2-mark', onMark); } };
 }

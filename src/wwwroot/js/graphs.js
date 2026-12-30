@@ -111,7 +111,7 @@ export class Timeline {
       if (b) {
         const loss = b[1] ? (b[1] - b[2]) / b[1] * 100 : 0;
         const span = d.bucketMs <= 1500 ? fmtTime(b[0], true) : `${fmtTime(b[0], true)} +${fmtDuration(d.bucketMs)}`;
-        html = `${span}\navg ${fmtMs(b[4])} ms   min ${fmtMs(b[3])}   max ${fmtMs(b[5])}\nloss ${loss.toFixed(loss ? 1 : 0)}%   jitter ${fmtMs(b[6])} ms   (${b[1]} samples)`;
+        html = `${span}\n平均 ${fmtMs(b[4])} ms   最低 ${fmtMs(b[3])}   最高 ${fmtMs(b[5])}\n探测丢包 ${loss.toFixed(loss ? 1 : 0)}%   抖动 ${fmtMs(b[6])} ms   (${b[1]} 次采样)`;
       } else html = fmtTime(this.tAt(x), true);
     }
     this.tip.textContent = html; this.tip.hidden = false;
@@ -125,7 +125,7 @@ export class Timeline {
     const { g, w, h, pw, ph } = this.geo(), p = this.pad, d = this.data;
     const mute = css('--mute'), grid = css('--graph-grid');
     g.font = '11px "Segoe UI", system-ui, sans-serif'; g.textBaseline = 'middle';
-    if (!d || !d.buckets) { g.fillStyle = mute; g.textAlign = 'center'; g.fillText('Loading…', w / 2, h / 2); this.drawJitter(); return; }
+    if (!d || !d.buckets) { g.fillStyle = mute; g.textAlign = 'center'; g.fillText('正在加载…', w / 2, h / 2); this.drawJitter(); return; }
     const { from, to, buckets, bucketMs } = d, span = to - from;
     const x = t => p.l + (t - from) / span * pw;
     const maxV = buckets.reduce((m, b) => Math.max(m, b[5] ?? 0), 0);
@@ -210,7 +210,7 @@ export class Timeline {
     if (this.hoverX != null && !this.drag && this.hoverX >= p.l && this.hoverX <= w - p.r) {
       g.strokeStyle = mute; g.lineWidth = 1; g.globalAlpha = .7; g.beginPath(); g.moveTo(Math.round(this.hoverX) + .5, p.t); g.lineTo(Math.round(this.hoverX) + .5, p.t + ph); g.stroke(); g.globalAlpha = 1;
     }
-    if (!buckets.length) { g.fillStyle = mute; g.textAlign = 'center'; g.fillText('No samples in this time range', w / 2, p.t + ph / 2); }
+    if (!buckets.length) { g.fillStyle = mute; g.textAlign = 'center'; g.fillText('所选时段暂无样本', w / 2, p.t + ph / 2); }
     this.drawJitter();
   }
 

@@ -23,9 +23,9 @@ function intervalOptions(cur) {
 }
 
 const METHOD_HELP = {
-  icmp: 'ICMP echo through the Windows ICMP API. Works without administrator rights.',
-  udp: 'UDP datagrams with increasing TTL; routers answer with ICMP Time Exceeded, the target with Port Unreachable. Needs administrator rights to read router addresses.',
-  tcp: 'TCP SYN probes with increasing TTL — passes firewalls that block ICMP/UDP. Needs administrator rights to read router addresses.',
+  icmp: '使用 Windows ICMP 接口发送回显请求，无需管理员权限。',
+  udp: '逐步增加 UDP 数据包的 TTL，沿途路由器可返回超时，目标可返回端口不可达。读取路由地址需要管理员权限。',
+  tcp: '逐步增加 TCP SYN 探测的 TTL。读取路由地址需要管理员权限。',
 };
 
 export async function targetDialog(t = null) {
@@ -35,62 +35,62 @@ export async function targetDialog(t = null) {
   try { ifaces = await get('/system/interfaces'); } catch { /* optional */ }
   const method = v('method', 'icmp');
   const html = `
-    <div class="hd"><h2>${edit ? 'Target settings' : 'Add target'}</h2></div>
+    <div class="hd"><h2>${edit ? '目标设置' : '添加目标'}</h2></div>
     <div class="bd">
       <div class="fgrid" style="grid-template-columns:2fr 1.4fr 1fr">
-        <label class="f">Host or IP address<input name="host" required maxlength="253" value="${esc(v('host', ''))}" placeholder="8.8.8.8 or example.com" autocomplete="off" ${edit ? '' : 'autofocus'}></label>
-        <label class="f">Display name (optional)<input name="name" maxlength="80" value="${esc(v('name', ''))}"></label>
-        <label class="f">Group<input name="group" maxlength="60" value="${esc(v('group', ''))}" list="groups"></label>
+        <label class="f">主机名或 IP 地址<input name="host" required maxlength="253" value="${esc(v('host', ''))}" placeholder="8.8.8.8 或 example.com" autocomplete="off" ${edit ? '' : 'autofocus'}></label>
+        <label class="f">显示名称（可选）<input name="name" maxlength="80" value="${esc(v('name', ''))}"></label>
+        <label class="f">分组<input name="group" maxlength="60" value="${esc(v('group', ''))}" list="groups"></label>
       </div>
       <datalist id="groups">${[...new Set(store.targets.map(x => x.group).filter(Boolean))].map(g => `<option value="${esc(g)}">`).join('')}</datalist>
       <div class="col">
-        <div class="seg" id="methodSeg" role="radiogroup" aria-label="Trace method">
+        <div class="seg" id="methodSeg" role="radiogroup" aria-label="追踪方式">
           ${['icmp', 'udp', 'tcp'].map(m => `<button type="button" data-m="${m}" class="${m === method ? 'on' : ''}" role="radio" aria-checked="${m === method}">${m.toUpperCase()}</button>`).join('')}
         </div>
         <input type="hidden" name="method" value="${method}">
         <div class="mute" id="methodHelp"></div>
         <div id="adminWarn" class="banner" hidden>
-          <span class="grow">TraceMe is not running as administrator. UDP/TCP traces can detect the destination, but routers on the path will show no address.</span>
-          <button type="button" id="elevBtn">Restart as administrator</button>
+          <span class="grow">当前未以管理员身份运行。UDP 和 TCP 可探测目标，但无法显示沿途路由器的地址。</span>
+          <button type="button" id="elevBtn">以管理员身份重启</button>
         </div>
       </div>
       <div class="fgrid">
-        <label class="f">Trace interval<select name="intervalMs">${intervalOptions(v('intervalMs', 1000))}</select></label>
-        <label class="f">Timeout (ms)<input name="timeoutMs" type="number" min="100" max="30000" value="${v('timeoutMs', 2000)}"></label>
-        <label class="f">Maximum hops<input name="maxHops" type="number" min="1" max="64" value="${v('maxHops', 30)}"></label>
-        <label class="f">Starting hop<input name="startHop" type="number" min="1" max="64" value="${v('startHop', 1)}"></label>
+        <label class="f">追踪间隔<select name="intervalMs">${intervalOptions(v('intervalMs', 1000))}</select></label>
+        <label class="f">超时 (ms)<input name="timeoutMs" type="number" min="100" max="30000" value="${v('timeoutMs', 2000)}"></label>
+        <label class="f">最大跳数<input name="maxHops" type="number" min="1" max="64" value="${v('maxHops', 30)}"></label>
+        <label class="f">起始跳数<input name="startHop" type="number" min="1" max="64" value="${v('startHop', 1)}"></label>
       </div>
-      <details ${edit ? '' : ''}><summary class="mute" style="cursor:pointer">Advanced packet, DNS and automation options</summary>
+      <details ${edit ? '' : ''}><summary class="mute" style="cursor:pointer">高级数据包、DNS 和自动化选项</summary>
         <div class="col" style="margin-top:12px">
           <div class="fgrid">
-            <label class="f">Packet size (bytes)<input name="packetSize" type="number" min="0" max="9000" value="${v('packetSize', 56)}"></label>
-            <label class="f" data-for="udp tcp">Destination port<input name="port" type="number" min="0" max="65535" value="${v('port', 0) || ''}" placeholder="${method === 'udp' ? '33434' : '80'}"></label>
-            <label class="f">Inter-hop delay (ms)<input name="interHopDelayMs" type="number" min="0" max="1000" value="${v('interHopDelayMs', 20)}"></label>
-            <label class="f">TOS / DSCP byte<input name="tos" type="number" min="0" max="255" value="${v('tos', 0)}" title="Windows may ignore this unless a QoS policy allows it"></label>
-            <label class="f">Source address<select name="sourceAddress"><option value="">Automatic</option>${ifaces.map(i => `<option value="${esc(i.address)}" ${i.address === v('sourceAddress', '') ? 'selected' : ''}>${esc(i.address)} — ${esc(i.name)}</option>`).join('')}</select></label>
-            <label class="f">Auto-stop after N traces<input name="stopAfterRounds" type="number" min="1" value="${v('stopAfterRounds', '') ?? ''}"></label>
-            <label class="f">Auto-stop after N minutes<input name="stopAfterMinutes" type="number" min="1" value="${v('stopAfterMinutes', '') ?? ''}"></label>
+            <label class="f">数据包大小（字节）<input name="packetSize" type="number" min="0" max="9000" value="${v('packetSize', 56)}"></label>
+            <label class="f" data-for="udp tcp">目标端口<input name="port" type="number" min="0" max="65535" value="${v('port', 0) || ''}" placeholder="${method === 'udp' ? '33434' : '80'}"></label>
+            <label class="f">逐跳间隔 (ms)<input name="interHopDelayMs" type="number" min="0" max="1000" value="${v('interHopDelayMs', 20)}"></label>
+            <label class="f">TOS / DSCP 字节<input name="tos" type="number" min="0" max="255" value="${v('tos', 0)}" title="未配置相应的 QoS 策略时，Windows 可能忽略此设置"></label>
+            <label class="f">源地址<select name="sourceAddress"><option value="">自动</option>${ifaces.map(i => `<option value="${esc(i.address)}" ${i.address === v('sourceAddress', '') ? 'selected' : ''}>${esc(i.address)} — ${esc(i.name)}</option>`).join('')}</select></label>
+            <label class="f">自动停止前的追踪次数<input name="stopAfterRounds" type="number" min="1" value="${v('stopAfterRounds', '') ?? ''}"></label>
+            <label class="f">自动停止前的运行时间（分钟）<input name="stopAfterMinutes" type="number" min="1" value="${v('stopAfterMinutes', '') ?? ''}"></label>
           </div>
           <div class="row">
-            <label class="ck" data-for="icmp"><input type="checkbox" name="dontFragment" ${v('dontFragment', true) ? 'checked' : ''}> Don't fragment (ICMP)</label>
-            <label class="ck"><input type="checkbox" name="resolveNames" ${v('resolveNames', true) ? 'checked' : ''}> Resolve host names</label>
-            <label class="ck"><input type="checkbox" name="preferIPv6" ${v('preferIPv6', false) ? 'checked' : ''}> Prefer IPv6</label>
+            <label class="ck" data-for="icmp"><input type="checkbox" name="dontFragment" ${v('dontFragment', true) ? 'checked' : ''}> 禁止分片（ICMP）</label>
+            <label class="ck"><input type="checkbox" name="resolveNames" ${v('resolveNames', true) ? 'checked' : ''}> 解析主机名</label>
+            <label class="ck"><input type="checkbox" name="preferIPv6" ${v('preferIPv6', false) ? 'checked' : ''}> 优先使用 IPv6</label>
           </div>
-          <fieldset><legend>Remote agent (optional)</legend>
+          <fieldset><legend>远程代理（可选）</legend>
             <div class="fgrid" style="grid-template-columns:2fr 1.4fr auto;align-items:end">
-              <label class="f">Agent URL<input name="agentUrl" value="${esc(v('agentUrl', ''))}" placeholder="http://agent-host:5055"></label>
-              <label class="f">Agent token<input name="agentToken" type="password" value="${esc(v('agentToken', ''))}" autocomplete="off"></label>
-              <button type="button" id="agentTest">Test</button>
+              <label class="f">代理地址<input name="agentUrl" value="${esc(v('agentUrl', ''))}" placeholder="http://agent-host:5055"></label>
+              <label class="f">代理令牌<input name="agentToken" type="password" value="${esc(v('agentToken', ''))}" autocomplete="off"></label>
+              <button type="button" id="agentTest">测试</button>
             </div>
-            <div class="mute" style="margin-top:6px">The probes run on the agent and the results are shown here as if measured locally. Use only over a network you trust: the token travels with each request.</div>
+            <div class="mute" style="margin-top:6px">探测在代理端执行，结果显示在本机。每次请求都会携带令牌，请仅在可信网络中使用。</div>
           </fieldset>
         </div>
       </details>
     </div>
     <div class="ft">
-      ${edit ? '<button type="submit" value="delete" class="danger">Delete target</button><span class="spacer"></span>' : ''}
-      <button type="submit" value="cancel" formnovalidate>Cancel</button>
-      <button type="submit" value="save" class="primary">${edit ? 'Save' : 'Start tracing'}</button>
+      ${edit ? '<button type="submit" value="delete" class="danger">删除目标</button><span class="spacer"></span>' : ''}
+      <button type="submit" value="cancel" formnovalidate>取消</button>
+      <button type="submit" value="save" class="primary">${edit ? '保存' : '开始追踪'}</button>
     </div>`;
   return openDialog(html, {
     onMount: (d, form) => {
@@ -105,13 +105,13 @@ export async function targetDialog(t = null) {
       sync(method);
       d.querySelector('#elevBtn').onclick = () => { closeDialog(); elevate(); };
       d.querySelector('#agentTest').onclick = async () => {
-        try { const r = await post('/agent-test', { url: form.agentUrl.value, token: form.agentToken.value }); toast(`Agent OK — ${r.machine} v${r.version}${r.elevated ? ' (administrator)' : ''}`, 'info'); }
-        catch (e) { toast('Agent test failed: ' + e.message, 'warn'); }
+        try { const r = await post('/agent-test', { url: form.agentUrl.value, token: form.agentToken.value }); toast(`代理连接成功 — ${r.machine} v${r.version}${r.elevated ? '（管理员）' : ''}`, 'info'); }
+        catch (e) { toast('代理测试失败：' + e.message, 'warn'); }
       };
     },
     onSubmit: async (fd, action) => {
       if (action === 'delete') {
-        if (!confirm(`Delete ${t.displayName} and all of its history?`)) return false;
+        if (!confirm(`删除 ${t.displayName} 和全部历史记录？`)) return false;
         await del('/targets/' + t.id); return { deleted: true };
       }
       const n = k => { const x = fd.get(k); return x === null || x === '' ? undefined : Number(x); };
@@ -131,56 +131,56 @@ export async function targetDialog(t = null) {
 // ------------------------------------------------------------------ alert rules
 
 const METRICS = {
-  avg: ['Average latency', 'ms', true], max: ['Maximum latency', 'ms', true], last: ['Latest latency', 'ms', true],
-  jitter: ['Jitter', 'ms', true], loss: ['Packet loss', '%', true], noresponse: ['No response (all lost)', '', false],
-  mos: ['MOS (voice quality)', '', true], routechange: ['Route change', '', false],
+  avg: ['平均延迟', 'ms', true], max: ['最大延迟', 'ms', true], last: ['最近延迟', 'ms', true],
+  jitter: ['抖动', 'ms', true], loss: ['丢包率', '%', true], noresponse: ['全部无响应', '', false],
+  mos: ['MOS（语音质量）', '', true], routechange: ['路由变化', '', false],
 };
 
 export async function alertDialog(rule = null, prefill = {}) {
   const edit = !!rule?.id;
-  const r = { name: 'New alert', enabled: true, targetId: null, scope: 'destination', hop: 1, metric: 'avg', op: '>', value: 100, samples: 10, consecutiveRounds: 1, notifyOnClear: true, repeatMinutes: 0, actions: [{ type: 'toast' }], ...(rule ?? {}), ...prefill };
+  const r = { name: '新建告警', enabled: true, targetId: null, scope: 'destination', hop: 1, metric: 'avg', op: '>', value: 100, samples: 10, consecutiveRounds: 1, notifyOnClear: true, repeatMinutes: 0, actions: [{ type: 'toast' }], ...(rule ?? {}), ...prefill };
   const act = type => r.actions.find(a => a.type === type);
   const allowExec = store.settings.allowExec;
   const html = `
-    <div class="hd"><h2>${edit ? 'Edit alert' : 'New alert'}</h2></div>
+    <div class="hd"><h2>${edit ? '编辑告警' : '新建告警'}</h2></div>
     <div class="bd">
       <div class="fgrid" style="grid-template-columns:2fr 2fr">
-        <label class="f">Name<input name="name" required value="${esc(r.name)}"></label>
-        <label class="f">Applies to<select name="targetId"><option value="">All targets</option>${store.targets.map(t => `<option value="${t.id}" ${t.id === r.targetId ? 'selected' : ''}>${esc(t.displayName)}</option>`).join('')}</select></label>
+        <label class="f">名称<input name="name" required value="${esc(r.name)}"></label>
+        <label class="f">适用范围<select name="targetId"><option value="">全部目标</option>${store.targets.map(t => `<option value="${t.id}" ${t.id === r.targetId ? 'selected' : ''}>${esc(t.displayName)}</option>`).join('')}</select></label>
       </div>
-      <fieldset><legend>Condition</legend>
+      <fieldset><legend>触发条件</legend>
         <div class="fgrid">
-          <label class="f">Watch<select name="scope"><option value="destination">Destination</option><option value="any">Any hop</option><option value="hop">A specific hop</option></select></label>
-          <label class="f" id="hopF">Hop number<input name="hop" type="number" min="1" max="64" value="${r.hop}"></label>
-          <label class="f">Metric<select name="metric">${Object.entries(METRICS).map(([k, [l]]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
-          <label class="f" id="opF">Is<select name="op"><option value=">">above</option><option value="<">below</option></select></label>
-          <label class="f" id="valF"><span>Threshold <span id="unit"></span></span><input name="value" type="number" step="any" value="${r.value}"></label>
-          <label class="f" id="smpF">Over the last N samples<input name="samples" type="number" min="1" max="600" value="${r.samples}"></label>
-          <label class="f">…for N consecutive traces<input name="consecutiveRounds" type="number" min="1" max="600" value="${r.consecutiveRounds}"></label>
-          <label class="f">Repeat while active (min, 0 = off)<input name="repeatMinutes" type="number" min="0" value="${r.repeatMinutes}"></label>
+          <label class="f">监测对象<select name="scope"><option value="destination">目标地址</option><option value="any">任意一跳</option><option value="hop">指定跳点</option></select></label>
+          <label class="f" id="hopF">跳数<input name="hop" type="number" min="1" max="64" value="${r.hop}"></label>
+          <label class="f">指标<select name="metric">${Object.entries(METRICS).map(([k, [l]]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
+          <label class="f" id="opF">比较方式<select name="op"><option value=">">高于</option><option value="<">低于</option></select></label>
+          <label class="f" id="valF"><span>阈值 <span id="unit"></span></span><input name="value" type="number" step="any" value="${r.value}"></label>
+          <label class="f" id="smpF">最近样本数<input name="samples" type="number" min="1" max="600" value="${r.samples}"></label>
+          <label class="f">连续满足条件的追踪次数<input name="consecutiveRounds" type="number" min="1" max="600" value="${r.consecutiveRounds}"></label>
+          <label class="f">持续告警时重复通知的间隔（分钟，0 表示关闭）<input name="repeatMinutes" type="number" min="0" value="${r.repeatMinutes}"></label>
         </div>
-        <div class="row" style="margin-top:10px"><label class="ck"><input type="checkbox" name="notifyOnClear" ${r.notifyOnClear ? 'checked' : ''}> Also notify when the condition clears</label>
+        <div class="row" style="margin-top:10px"><label class="ck"><input type="checkbox" name="notifyOnClear" ${r.notifyOnClear ? 'checked' : ''}> 恢复正常时也通知</label>
         <label class="ck"><input type="checkbox" name="enabled" ${r.enabled ? 'checked' : ''}> Enabled</label></div>
       </fieldset>
-      <fieldset><legend>Actions</legend><div class="col">
-        <label class="ck"><input type="checkbox" name="a_toast" ${act('toast') ? 'checked' : ''}> Show a notification in TraceMe</label>
-        <div class="row"><label class="ck"><input type="checkbox" name="a_sound" ${act('sound') ? 'checked' : ''}> Play a sound</label>
-          <select name="sound">${SOUNDS.map(s => `<option ${act('sound')?.sound === s ? 'selected' : ''}>${s}</option>`).join('')}</select><button type="button" class="sm" id="snd">▶</button></div>
-        <label class="ck"><input type="checkbox" name="a_email" ${act('email') ? 'checked' : ''}> Send an email (configure the server under Settings → Email)</label>
-        <div class="fgrid" data-sub="email"><label class="f">To<input name="email_to" value="${esc(act('email')?.to ?? '')}" placeholder="me@example.com, team@example.com"></label><label class="f">Subject<input name="email_subject" value="${esc(act('email')?.subject ?? '')}" placeholder="[TraceMe] {message}"></label></div>
-        <label class="ck"><input type="checkbox" name="a_webhook" ${act('webhook') ? 'checked' : ''}> Call a webhook (HTTP POST, JSON)</label>
+      <fieldset><legend>通知方式</legend><div class="col">
+        <label class="ck"><input type="checkbox" name="a_toast" ${act('toast') ? 'checked' : ''}> 在 TraceMe 中显示通知</label>
+        <div class="row"><label class="ck"><input type="checkbox" name="a_sound" ${act('sound') ? 'checked' : ''}> 播放提示音</label>
+          <select name="sound">${SOUNDS.map(s => `<option value="${s}" ${act('sound')?.sound === s ? 'selected' : ''}>${({sonar:'声呐',bell:'铃声',buzzer:'蜂鸣',goblet:'玻璃杯',tibetan:'颂钵'})[s]}</option>`).join('')}</select><button type="button" class="sm" id="snd">▶</button></div>
+        <label class="ck"><input type="checkbox" name="a_email" ${act('email') ? 'checked' : ''}> 发送邮件（请先配置邮件服务器）</label>
+        <div class="fgrid" data-sub="email"><label class="f">收件人<input name="email_to" value="${esc(act('email')?.to ?? '')}" placeholder="me@example.com, team@example.com"></label><label class="f">主题<input name="email_subject" value="${esc(act('email')?.subject ?? '')}" placeholder="[TraceMe] {message}"></label></div>
+        <label class="ck"><input type="checkbox" name="a_webhook" ${act('webhook') ? 'checked' : ''}> 调用网络回调 (HTTP POST, JSON)</label>
         <div class="col" data-sub="webhook"><label class="f">URL<input name="wh_url" value="${esc(act('webhook')?.url ?? '')}" placeholder="https://hooks.example.com/…"></label>
-          <label class="f">Body template (optional JSON; tokens {message} {target} {host} {hop} {hopHost} {metric} {value} {threshold} {state} {rule} {time})<textarea name="wh_body" rows="2">${esc(act('webhook')?.body ?? '')}</textarea></label></div>
-        <label class="ck" title="${allowExec ? '' : 'Enable under Settings → Security first'}"><input type="checkbox" name="a_exec" ${act('exec') ? 'checked' : ''} ${allowExec ? '' : 'disabled'}> Run a program ${allowExec ? '' : '(disabled in Settings → Security)'}</label>
-        <div class="fgrid" data-sub="exec"><label class="f">Program<input name="ex_path" value="${esc(act('exec')?.path ?? '')}" placeholder="C:\\Tools\\notify.exe"></label><label class="f">Arguments<input name="ex_args" value="${esc(act('exec')?.args ?? '')}" placeholder='"{message}" {hop}'></label></div>
-        <label class="ck"><input type="checkbox" name="a_script" ${act('script') ? 'checked' : ''}> Run a JavaScript snippet (sandboxed; <code>notify(text)</code> and <code>log(text)</code> available)</label>
-        <div data-sub="script"><textarea name="sc_body" rows="4" placeholder="if (Value > 200) notify('Very slow at hop ' + Hop);">${esc(act('script')?.script ?? '')}</textarea></div>
+          <label class="f">请求正文模板（可选 JSON），可用变量 {message} {target} {host} {hop} {hopHost} {metric} {value} {threshold} {state} {rule} {time}<textarea name="wh_body" rows="2">${esc(act('webhook')?.body ?? '')}</textarea></label></div>
+        <label class="ck" title="${allowExec ? '' : '请先在设置的安全选项中启用'}"><input type="checkbox" name="a_exec" ${act('exec') ? 'checked' : ''} ${allowExec ? '' : 'disabled'}> 运行程序 ${allowExec ? '' : '（已在安全设置中禁用）'}</label>
+        <div class="fgrid" data-sub="exec"><label class="f">程序<input name="ex_path" value="${esc(act('exec')?.path ?? '')}" placeholder="C:\\Tools\\notify.exe"></label><label class="f">参数<input name="ex_args" value="${esc(act('exec')?.args ?? '')}" placeholder='"{message}" {hop}'></label></div>
+        <label class="ck"><input type="checkbox" name="a_script" ${act('script') ? 'checked' : ''}> 在沙箱中执行脚本（可用 <code>notify(text)</code> 和 <code>log(text)</code>）</label>
+        <div data-sub="script"><textarea name="sc_body" rows="4" placeholder="if (Value > 200) notify('延迟过高的跳点 ' + Hop);">${esc(act('script')?.script ?? '')}</textarea></div>
       </div></fieldset>
     </div>
     <div class="ft">
       <span class="spacer"></span>
-      <button type="submit" value="cancel" formnovalidate>Cancel</button>
-      <button type="submit" value="save" class="primary">Save alert</button>
+      <button type="submit" value="cancel" formnovalidate>取消</button>
+      <button type="submit" value="save" class="primary">保存告警</button>
     </div>`;
   return openDialog(html, {
     onMount: (d, form) => {
@@ -196,7 +196,7 @@ export async function alertDialog(rule = null, prefill = {}) {
         d.querySelectorAll('[data-sub]').forEach(el => { const on = form['a_' + { email: 'email', webhook: 'webhook', exec: 'exec', script: 'script' }[el.dataset.sub]].checked; el.style.display = on ? '' : 'none'; });
       };
       form.addEventListener('change', sync); sync();
-      d.querySelector('#snd').onclick = () => { unlockAudio(); if (!playSound(form.sound.value)) toast('Sound is blocked until you interact with the page', 'warn'); };
+      d.querySelector('#snd').onclick = () => { unlockAudio(); if (!playSound(form.sound.value)) toast('请先与页面交互以允许播放声音', 'warn'); };
     },
     onSubmit: async fd => {
       const actions = [];
@@ -226,36 +226,36 @@ export async function appRuleDialog(rule = null, prefill = {}) {
   try { [games, running] = await Promise.all([get('/apps/games'), get('/apps?all=true').then(x => x.apps)]); } catch { /* suggestions are optional */ }
   const names = new Map();
   for (const g of games) names.set(g.exe, g.name);
-  for (const a of running) if (!names.has(a.key)) names.set(a.key, a.friendly || (a.running ? 'running now' : ''));
+  for (const a of running) if (!names.has(a.key)) names.set(a.key, a.friendly || (a.running ? '正在运行' : ''));
   const html = `
-    <div class="hd"><h2>${edit ? 'Watch settings' : 'Watch an application'}</h2></div>
+    <div class="hd"><h2>${edit ? '监测设置' : '监测应用'}</h2></div>
     <div class="bd">
-      <p class="mute" style="margin:0">While the application runs, TraceMe finds the servers it exchanges game traffic with, traces them, and tells you whether a problem is on your side, your ISP, the internet or the server. A report is saved when the application closes.</p>
+      <p class="mute" style="margin:0">应用运行期间，TraceMe 会追踪与游戏通信的服务器，帮助区分本地、运营商、跨网线路和服务器问题。应用关闭时自动保存报告。</p>
       <div class="fgrid" style="grid-template-columns:2fr 2fr">
-        <label class="f">Program (executable name)<input name="processName" required list="exes" value="${esc(r.processName)}" placeholder="cod.exe" ${edit ? 'readonly' : 'autofocus'} autocomplete="off"></label>
-        <label class="f">Display name (optional)<input name="label" maxlength="60" value="${esc(r.label ?? '')}" placeholder="Call of Duty"></label>
+        <label class="f">程序文件名<input name="processName" required list="exes" value="${esc(r.processName)}" placeholder="cod.exe" ${edit ? 'readonly' : 'autofocus'} autocomplete="off"></label>
+        <label class="f">显示名称（可选）<input name="label" maxlength="60" value="${esc(r.label ?? '')}" placeholder="Call of Duty"></label>
       </div>
       <datalist id="exes">${[...names].map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join('')}</datalist>
-      <fieldset><legend>How to trace the servers</legend>
+      <fieldset><legend>服务器追踪方式</legend>
         <div class="fgrid">
-          <label class="f">Method<select name="method"><option value="icmp">ICMP (ping the server)</option><option value="udp">UDP (game port)</option><option value="tcp">TCP</option></select></label>
-          <label class="f">Servers to trace at once<input name="maxServers" type="number" min="1" max="10" value="${r.maxServers}"></label>
-          <label class="f">Minimum packets/s of a game server<input name="minPps" type="number" min="0.5" step="0.5" value="${r.minPps}" title="UDP endpoints below this rate are ignored (keep-alives, chat)"></label>
-          <label class="f">Trace interval<select name="intervalMs"><option value="500">0.5 s</option><option value="1000">1 s</option><option value="2000">2 s</option><option value="5000">5 s</option></select></label>
+          <label class="f">探测方式<select name="method"><option value="icmp">ICMP（探测服务器）</option><option value="udp">UDP（游戏端口）</option><option value="tcp">TCP</option></select></label>
+          <label class="f">同时追踪的服务器数<input name="maxServers" type="number" min="1" max="10" value="${r.maxServers}"></label>
+          <label class="f">游戏服务器最低每秒包数<input name="minPps" type="number" min="0.5" step="0.5" value="${r.minPps}" title="忽略低于此速率的 UDP 端点，如保活和聊天流量"></label>
+          <label class="f">追踪间隔<select name="intervalMs"><option value="500">0.5 s</option><option value="1000">1 s</option><option value="2000">2 s</option><option value="5000">5 s</option></select></label>
         </div>
-        <div class="mute" style="margin-top:6px">Many game servers ignore ICMP pings. If the trace never reaches the server, use UDP with the game's own port — the path is still measured up to the last router that answers.</div>
-        <div class="row" style="margin-top:8px"><label class="ck"><input type="checkbox" name="useServerPort" ${r.useServerPort ? 'checked' : ''}> Probe the port the game actually uses (UDP/TCP)</label>
-          <label class="ck"><input type="checkbox" name="includeTcp" ${r.includeTcp ? 'checked' : ''}> Also trace busy non-web TCP connections</label></div>
+        <div class="mute" style="margin-top:6px">部分游戏服务器不响应 ICMP，可尝试用游戏端口进行 UDP 探测。路径只能显示到最后一个响应的路由器。</div>
+        <div class="row" style="margin-top:8px"><label class="ck"><input type="checkbox" name="useServerPort" ${r.useServerPort ? 'checked' : ''}> 探测游戏实际使用的端口 (UDP/TCP)</label>
+          <label class="ck"><input type="checkbox" name="includeTcp" ${r.includeTcp ? 'checked' : ''}> 同时追踪活跃的非网页 TCP 连接</label></div>
       </fieldset>
-      <div class="fgrid"><label class="f">When the application closes<select name="onExit"><option value="pause">Pause its traces (keep history)</option><option value="keep">Keep tracing</option><option value="delete">Delete the traces (keep the report)</option></select></label></div>
-      <label class="ck"><input type="checkbox" name="enabled" ${r.enabled ? 'checked' : ''}> Watch automatically</label>
+      <div class="fgrid"><label class="f">应用退出时<select name="onExit"><option value="pause">暂停追踪并保留历史</option><option value="keep">继续追踪</option><option value="delete">删除追踪并保留报告</option></select></label></div>
+      <label class="ck"><input type="checkbox" name="enabled" ${r.enabled ? 'checked' : ''}> 自动监测</label>
     </div>
-    <div class="ft">${edit ? '<button type="submit" value="delete" class="danger" formnovalidate>Remove rule</button><span class="spacer"></span>' : ''}
-      <button type="submit" value="cancel" formnovalidate>Cancel</button><button type="submit" value="save" class="primary">${edit ? 'Save' : 'Start watching'}</button></div>`;
+    <div class="ft">${edit ? '<button type="submit" value="delete" class="danger" formnovalidate>移除规则</button><span class="spacer"></span>' : ''}
+      <button type="submit" value="cancel" formnovalidate>取消</button><button type="submit" value="save" class="primary">${edit ? '保存' : '开始监测'}</button></div>`;
   return openDialog(html, {
     onMount: (d, form) => { form.method.value = r.method; form.intervalMs.value = String(r.intervalMs); form.onExit.value = r.onExit; },
     onSubmit: async (fd, action) => {
-      if (action === 'delete') { if (!confirm('Remove this watch rule? Existing traces and sessions are kept.')) return false; await del('/apps/rules/' + rule.id); return { deleted: true }; }
+      if (action === 'delete') { if (!confirm('移除此监测规则？已有追踪和会话记录将保留。')) return false; await del('/apps/rules/' + rule.id); return { deleted: true }; }
       const body = {
         processName: fd.get('processName'), label: fd.get('label') || null, method: fd.get('method'), maxServers: Number(fd.get('maxServers')),
         minPps: Number(fd.get('minPps')), intervalMs: Number(fd.get('intervalMs')), onExit: fd.get('onExit'),

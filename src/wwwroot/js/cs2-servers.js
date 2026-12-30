@@ -31,7 +31,9 @@ export function mount(root) {
     <div class="apple-note" style="margin-bottom:14px" id="formulaBox">评分公式加载中…</div>
     <div class="panel flush"><div id="srvTbl"></div></div>`;
 
+  let sequence = 0;
   async function load() {
+    const token = ++sequence;
     const q = new URLSearchParams();
     if (mode === 'direct') q.set('sdr', 'false');
     if (mode === 'sdr') q.set('sdr', 'true');
@@ -40,49 +42,36 @@ export function mount(root) {
     if (sub) q.set('subnet', sub); if (isp) q.set('isp', isp); if (asn) q.set('asn', asn);
     try {
       const r = await get('/cs2/servers' + (q.toString() ? '?' + q.toString() : ''));
+      if (dead || token !== sequence) return;
       servers = r.servers || [];
       formula = r.formula || '';
       if (!dead) render();
-    } catch (e) { if (!dead) $('#srvTbl', root).innerHTML = `<div class="empty bad">${esc(e.message)}</div>`; }
+    } catch (e) { if (!dead && token === sequence) $('#srvTbl', root).innerHTML = `<div class="empty bad">${esc(e.message)}</div>`; }
   }
 
   function render() {
-    $('#formulaBox', root).innerHTML = `<b>公开评分公式：</b>${esc(formula)}`;
+    $('#formulaBox', root).innerHTML = `<details><summary>评分如何计算？</summary>${esc(formula)}</details>`;
     const host = $('#srvTbl', root);
     if (!servers.length) {
       host.innerHTML = '<div class="empty"><h2>暂无服务器聚合统计</h2>完成 CS2 对局记录后，会自动在此生成线路质量排行。</div>';
       return;
     }
-    host.innerHTML = `<div style="overflow-x:auto"><table><thead><tr>
-      <th class="l">IP:端口 / 网段</th>
-      <th class="l">类型</th>
-      <th class="l">运营商 / ASN</th>
-      <th>对局数</th>
-      <th>累计时长</th>
-      <th>均值 / P95 / P99</th>
-      <th>探测丢包</th>
-      <th>游戏丢包</th>
-      <th>抖动</th>
-      <th>异常/小时</th>
-      <th>掉线</th>
-      <th class="l">评分 / 评级</th>
-      <th class="l">最近对局</th>
-    </tr></thead><tbody>${servers.map(s => `
-      <tr>
-        <td class="l mono"><b>${esc(s.ip)}:${s.port}</b><div class="mute" style="font-size:11.5px">${esc(s.subnet24)}</div></td>
-        <td class="l">${s.isSdr ? '<span class="cs2-tag-sdr">SDR 中继</span>' : '<span class="cs2-tag-direct">直连</span>'}</td>
-        <td class="l mute" style="font-size:12px">${esc(s.isp || '未知')}<div>${esc(s.asn || '—')}</div></td>
-        <td>${s.matchCount}${s.smallSample ? ' <span class="badge warn" title="样本数少于 3 场，仅供参考">小样本</span>' : ''}</td>
-        <td>${fmtDuration(s.totalDurationMs)}</td>
-        <td class="nowrap">${fmtOpt(s.avgRttMs)} / ${fmtOpt(s.p95RttMs)} / ${fmtOpt(s.p99RttMs)}</td>
-        <td>${fmtOpt(s.avgProbeLossPct, '%')}</td>
-        <td>${fmtOpt(s.avgGameLossPct, '%')}</td>
-        <td>${fmtOpt(s.avgJitterMs, ' ms')}</td>
-        <td>${s.anomalyPerHour}</td>
-        <td>${s.totalDisconnects}</td>
-        <td class="l"><b>${s.score > 0 ? s.score.toFixed(1) : '—'}</b> <span class="badge ${s.grade === '优' || s.grade === '良' ? 'good' : s.grade === '中' ? 'warn' : s.grade === '差' ? 'bad' : 'plain'}">${esc(s.grade)}</span></td>
-        <td class="l mute nowrap">${fmtTime(s.lastMatchAt, true)}</td>
-      </tr>`).join('')}</tbody></table></div>`;
+    host.innerHTML = servers.map(s => `
+      <article class="tm-entry">
+        <div class="tm-body">
+          <b>${esc(s.ip)}:${s.port}</b> · ${s.isSdr?'SDR 中继':'直连'} · ${esc(s.isp === 'Private network' ? '专用网络' : s.isp || '运营商未知')} ${esc(s.asn || '')}
+          <div>平均延迟 ${fmtOpt(s.avgRttMs,' ms')}　探测丢包 ${fmtOpt(s.avgProbeLossPct,'%')}　游戏丢包 ${fmtOpt(s.avgGameLossPct,'%')}</div>
+          <details class="mute"><summary>线路详情 · 最近对局 ${fmtTime(s.lastMatchAt,true)}</summary>
+            网段 ${esc(s.subnet24)} · 总时长 ${fmtDuration(s.totalDurationMs)} · 延迟 P95 / P99 ${fmtOpt(s.p95RttMs)} / ${fmtOpt(s.p99RttMs)} ms
+            · 抖动 ${fmtOpt(s.avgJitterMs,' ms')} · 每小时异常 ${s.anomalyPerHour} 次 · 掉线 ${s.totalDisconnects} 次
+          </details>
+        </div>
+        <div class="tm-actions">
+          <strong>${s.score > 0 ? s.score.toFixed(1)+' 分' : '—'} · ${esc(s.grade)}</strong>
+          ${s.smallSample ? '<span class="badge warn">样本较少</span>' : ''}
+          <a href="#/cs2/matches?ip=${encodeURIComponent(s.ip)}">按地址查看对局（本线路 ${s.matchCount} 场）›</a>
+        </div>
+      </article>`).join('');
   }
 
   $('#sdrSeg', root).onclick = e => {
@@ -92,6 +81,7 @@ export function mount(root) {
     load();
   };
   $('#chkHigh', root).onchange = load;
+  root.onkeydown = e => { if (e.key === 'Enter' && e.target.matches('input')) load(); };
   $('#sQuery', root).onclick = load;
   load();
   return { destroy() { dead = true; } };

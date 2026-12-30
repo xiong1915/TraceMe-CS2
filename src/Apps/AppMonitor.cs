@@ -275,8 +275,8 @@ public sealed class AppMonitor : IDisposable
     public TargetRunner TraceEndpoint(string key, string ip, string method, int port, int intervalMs = 1000)
     {
         key = AppRule.KeyOf(key);
-        if (!IPAddress.TryParse(ip, out var addr)) throw new ArgumentException("Invalid IP address.");
-        if (NetClass.Classify(addr) is IpKind.Loopback or IpKind.Unspecified or IpKind.Multicast or IpKind.Broadcast) throw new ArgumentException("That address cannot be traced.");
+        if (!IPAddress.TryParse(ip, out var addr)) throw new ArgumentException("IP 地址无效。");
+        if (NetClass.Classify(addr) is IpKind.Loopback or IpKind.Unspecified or IpKind.Multicast or IpKind.Broadcast) throw new ArgumentException("无法追踪该地址。");
         var existing = _hub.Targets.All().FirstOrDefault(t => t.Config.AppKey == key && t.Config.Host == addr.ToString() && t.Config.Method == method);
         if (existing != null)
         {
@@ -303,7 +303,7 @@ public sealed class AppMonitor : IDisposable
             foreach (var id in _states.Keys.Where(id => !live.Contains(id)).ToList())
             {
                 var st = _states[id];
-                if (st.Session != null) EndSession(st, _hub.Settings.AppRules.FirstOrDefault(r => r.Id == id), "rule disabled");
+                if (st.Session != null) EndSession(st, _hub.Settings.AppRules.FirstOrDefault(r => r.Id == id), "规则已停用");
                 _states.Remove(id);
             }
             foreach (var rule in rules)
@@ -323,7 +323,7 @@ public sealed class AppMonitor : IDisposable
                     if (st.Session != null)
                     {
                         st.MissingSince ??= DateTime.UtcNow;
-                        if (DateTime.UtcNow - st.MissingSince > TimeSpan.FromSeconds(8)) EndSession(st, rule, "the application closed");
+                        if (DateTime.UtcNow - st.MissingSince > TimeSpan.FromSeconds(8)) EndSession(st, rule, "应用已关闭");
                     }
                 }
             }
@@ -334,7 +334,7 @@ public sealed class AppMonitor : IDisposable
     {
         st.Session = new AppSession { AppKey = rule.Key, Name = rule.DisplayName, RuleId = rule.Id, Started = now };
         _hub.Db.SaveSession(st.Session);
-        _hub.Bus.Publish(null, "info", "info", $"{rule.DisplayName}: network activity detected — tracing its game servers.", toast: true);
+        _hub.Bus.Publish(null, "info", "info", $"{rule.DisplayName}：已检测到网络活动，正在追踪游戏服务器。", toast: true);
     }
 
     void UpdateServers(AppRule rule, RuleState st, List<Ep> cands, long now)
@@ -381,7 +381,7 @@ public sealed class AppMonitor : IDisposable
         }
         s.Servers.Add(new SessionServer { Ip = c.Ip, TargetId = runner.Id, Proto = proto, Port = c.UdpPort ?? c.TcpPort ?? 0, FirstSeen = now, LastSeen = now });
         _hub.Db.SaveSession(s);
-        _hub.Bus.Publish(runner.Id, "info", "info", $"{rule.DisplayName}: tracing server {c.Ip} ({proto} {c.UdpPort ?? c.TcpPort}, {c.Rates.Pps:0} packets/s).", toast: false);
+        _hub.Bus.Publish(runner.Id, "info", "info", $"{rule.DisplayName}：正在追踪服务器 {c.Ip} ({proto} {c.UdpPort ?? c.TcpPort}, {c.Rates.Pps:0} 包/秒)。", toast: false);
     }
 
     /// <summary>Ends the running session (if any) and computes its report. The rule will not start another until the app restarts.</summary>
@@ -392,7 +392,7 @@ public sealed class AppMonitor : IDisposable
         {
             var rule = _hub.Settings.AppRules.FirstOrDefault(r => r.Key == key);
             if (rule == null || !_states.TryGetValue(rule.Id, out var st) || st.Session == null) return null;
-            var s = st.Session; EndSession(st, rule, "stopped by you"); st.Suppressed = Procs.Running.ContainsKey(key);
+            var s = st.Session; EndSession(st, rule, "手动停止"); st.Suppressed = Procs.Running.ContainsKey(key);
             return s;
         }
     }
@@ -416,7 +416,7 @@ public sealed class AppMonitor : IDisposable
         var sm = s.Summary;
         bool bad = sm is { Code: not ("ok" or "burst" or "no_data" or "insufficient") };
         _hub.Bus.Publish(null, "info", bad ? "warn" : "info",
-            $"{s.Name}: session ended ({reason}). {(sm == null || string.IsNullOrEmpty(sm.Headline) ? "Not enough data for a verdict." : sm.Headline)}", toast: true);
+            $"{s.Name}：监测已结束（{reason}）。{(sm == null || string.IsNullOrEmpty(sm.Headline) ? "数据不足，暂时无法判断。" : sm.Headline)}", toast: true);
     }
 
     SessionSummary Summarize(AppSession s)
@@ -440,7 +440,7 @@ public sealed class AppMonitor : IDisposable
             sum.Servers.Add(ss);
         }
         var valid = results.Where(r => r.d.Code != "insufficient").ToList();
-        if (valid.Count == 0) { sum.Headline = "The session was too short for a verdict."; return sum; }
+        if (valid.Count == 0) { sum.Headline = "监测时间过短，暂时无法判断。"; return sum; }
         var worst = valid.OrderByDescending(r => DiagnosisService.Rank(r.d)).ThenByDescending(r => r.d.DestLoss ?? 0).First();
         sum.Code = worst.d.Code; sum.Side = worst.d.Side; sum.Headline = worst.d.Headline;
         return sum;

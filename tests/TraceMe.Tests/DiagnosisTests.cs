@@ -32,8 +32,8 @@ public class DiagnosisTests
         var d = Diagnosis.Analyze(Path(h => h >= 6 ? 15 : 0, sent: 100), true, null, Path(_ => 0, sent: 30));
         Assert.Equal("burst", d.Code); Assert.Equal("none", d.Side); Assert.Equal("warn", d.Status); Assert.Equal("low", d.Confidence);
         Assert.Equal(0, d.Segments.Count(s => s.Culprit));
-        Assert.Contains("nothing is wrong right now", d.Headline);
-        Assert.DoesNotContain(d.Advice, a => a.Contains("contact your ISP"));
+        Assert.Contains("当前未发现异常", d.Headline);
+        Assert.DoesNotContain(d.Advice, a => a.Contains("联系运营商"));
     }
 
     [Fact]
@@ -52,7 +52,7 @@ public class DiagnosisTests
         var d = Diagnosis.Analyze(Path(h => h >= 6 ? 24 : 0, sent: 100), true, null, Path(h => h >= 6 ? 80 : 0, sent: 30));
         Assert.Equal("isp", d.Code);
         Assert.Equal("low", d.Confidence);
-        Assert.Contains(d.Evidence, e => e.Contains("only began within the last"));
+        Assert.Contains(d.Evidence, e => e.Contains("丢包刚在最近"));
     }
 
     [Fact]
@@ -60,7 +60,7 @@ public class DiagnosisTests
     {
         var d = Diagnosis.Analyze(Path(h => h >= 6 ? 40 : 0, sent: 200), true, null, Path(_ => 0, sent: 30));
         Assert.Equal("isp", d.Code);
-        Assert.Contains(d.Evidence, e => e.Contains("may have stopped"));
+        Assert.Contains(d.Evidence, e => e.Contains("问题可能已消失"));
         Assert.NotEqual("high", d.Confidence);
     }
 
@@ -71,7 +71,7 @@ public class DiagnosisTests
         hops.Add(new HopInput(12, null, null, 100, 0, 100, null, null, null, null));
         var d = Diagnosis.Analyze(hops, false);
         Assert.NotEqual("ok", d.Code);
-        Assert.Contains(d.Evidence, e => e.Contains("never answers probes"));
+        Assert.Contains(d.Evidence, e => e.Contains("始终未响应探测"));
     }
 
     [Fact]
@@ -86,7 +86,7 @@ public class DiagnosisTests
     {
         var d = Diagnosis.Analyze(Path(_ => 0), true);
         Assert.Equal("ok", d.Code); Assert.Equal("none", d.Side); Assert.Equal("ok", d.Status);
-        Assert.Contains("healthy", d.Headline);
+        Assert.Contains("状况良好", d.Headline);
         Assert.NotNull(d.Mos); Assert.Equal(4, d.Segments.Count);
         Assert.All(d.Segments, s => Assert.NotEqual("bad", s.Status));
     }
@@ -96,7 +96,7 @@ public class DiagnosisTests
     {
         var d = Diagnosis.Analyze(Path(h => h == 2 ? 40 : 0), true);
         Assert.Equal("ok", d.Code);
-        Assert.Contains(d.Evidence, e => e.Contains("hop 2") && e.Contains("rate-limits"));
+        Assert.Contains(d.Evidence, e => e.Contains("第 2 跳") && e.Contains("限制响应频率"));
     }
 
     [Theory]
@@ -119,11 +119,11 @@ public class DiagnosisTests
     [Fact]
     public void LossAfterARateLimitedHopStillFindsTheRealStart()
     {
-        // hop 2 rate-limits at 40%; real loss starts at hop 7
+        // hop 2 限制响应频率 at 40%; real loss starts at hop 7
         var d = Diagnosis.Analyze(Path(h => h == 2 ? 40 : h >= 7 ? 4 : 0), true);
         Assert.Equal("transit", d.Code); Assert.Equal(7, d.Hop);
-        Assert.Contains(d.Evidence, e => e.Contains("hop 2") && e.Contains("rate-limits"));
-        Assert.Contains(d.Evidence, e => e.Contains("No real packet loss before hop 7"));
+        Assert.Contains(d.Evidence, e => e.Contains("第 2 跳") && e.Contains("限制响应频率"));
+        Assert.Contains(d.Evidence, e => e.Contains("第 7 跳之前未发现持续丢包"));
     }
 
     [Fact]
@@ -133,7 +133,7 @@ public class DiagnosisTests
         var path = Path(h => h == 12 ? 100 : 0);
         var d = Diagnosis.Analyze(path, destReached: false);
         Assert.Equal("ok", d.Code);
-        Assert.Contains(d.Evidence, e => e.Contains("does not answer probes"));
+        Assert.Contains(d.Evidence, e => e.Contains("未响应探测"));
         Assert.False(d.DestinationAnswers);
     }
 
@@ -148,7 +148,7 @@ public class DiagnosisTests
     public void NeedsEnoughSamples()
     {
         var d = Diagnosis.Analyze(Path(_ => 50, sent: 8), true);
-        Assert.Equal("insufficient", d.Code); Assert.Contains("Collecting data", d.Headline);
+        Assert.Equal("insufficient", d.Code); Assert.Contains("正在采集数据", d.Headline);
         Assert.Equal("insufficient", Diagnosis.Analyze(Array.Empty<HopInput>(), false).Code);
     }
 
@@ -164,8 +164,8 @@ public class DiagnosisTests
     {
         var d = Diagnosis.Analyze(Path(_ => 0, jitter: _ => 18), true);
         Assert.Equal("local", d.Code); Assert.Equal("yours", d.Side); Assert.Equal("warn", d.Status);
-        Assert.Contains("No packet loss", d.Headline);
-        Assert.Contains(d.Advice, a => a.Contains("Wi"));
+        Assert.Contains("未发现丢包", d.Headline);
+        Assert.Contains(d.Advice, a => a.Contains("无线"));
     }
 
     [Fact]
@@ -181,7 +181,7 @@ public class DiagnosisTests
         var d = Diagnosis.Analyze(Path(_ => 0, avg: h => h < 8 ? 5 : 180), true);
         Assert.Equal("latency", d.Code); Assert.Equal(8, d.Hop); Assert.Equal("warn", d.Status);
         var d2 = Diagnosis.Analyze(Path(_ => 0, avg: h => h * 25.0), true); // steady growth: distance, no single jump
-        Assert.Equal("latency", d2.Code); Assert.Contains("distance", d2.Headline);
+        Assert.Equal("latency", d2.Code); Assert.Contains("距离", d2.Headline);
     }
 
     [Fact]

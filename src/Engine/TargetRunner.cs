@@ -196,7 +196,7 @@ public sealed class TargetRunner
                 {
                     cfg.Paused = true; _autoStopped = true;
                     _hub.Targets.Persist(this);
-                    _hub.Bus.Publish(cfg.Id, "info", "info", $"{cfg.DisplayName}: tracing stopped (auto-stop condition reached).", toast: true);
+                    _hub.Bus.Publish(cfg.Id, "info", "info", $"{cfg.DisplayName}：已满足自动停止条件，追踪结束。", toast: true);
                     Notify();
                 }
                 if (!_cfg.Paused) await RunRoundAsync(ct);
@@ -240,7 +240,7 @@ public sealed class TargetRunner
             }
             if (_dest != null && !_dest.Equals(ip))
             {
-                _hub.Bus.Publish(Id, "info", "info", $"{cfg.DisplayName}: address changed from {_dest} to {ip}; statistics restarted.", toast: false);
+                _hub.Bus.Publish(Id, "info", "info", $"{cfg.DisplayName}：地址从 {_dest} 变更为 {ip}，已重新统计。", toast: false);
                 lock (_hops) _hops.Clear();
                 DestHop = null;
                 SessionStart = DateTimeOffset.UtcNow;
@@ -255,7 +255,7 @@ public sealed class TargetRunner
         {
             _lastResolve = DateTime.UtcNow;
             if (cfg.AgentUrl != null) { _dest = null; return true; } // the agent resolves the name itself
-            SetError($"cannot resolve '{cfg.Host}'");
+            SetError($"无法解析 '{cfg.Host}'");
             return false;
         }
     }
@@ -332,8 +332,8 @@ public sealed class TargetRunner
         if (changes.Count > 0 && DateTime.UtcNow - _lastRouteEvent > TimeSpan.FromSeconds(10))
         {
             _lastRouteEvent = DateTime.UtcNow;
-            var msg = string.Join("; ", changes.Take(4).Select(c => $"hop {c.Hop}: {c.From} → {c.To}")) + (changes.Count > 4 ? $" (+{changes.Count - 4} more)" : "");
-            _hub.Bus.Publish(Id, "route", "warn", $"{cfg.DisplayName}: route change — {msg}", toast: false);
+            var msg = string.Join("; ", changes.Take(4).Select(c => $"第 {c.Hop} 跳：{c.From} → {c.To}")) + (changes.Count > 4 ? $"（另有 {changes.Count - 4} 处）" : "");
+            _hub.Bus.Publish(Id, "route", "warn", $"{cfg.DisplayName}：路由变更 · {msg}", toast: false);
         }
         try { _hub.Alerts.Evaluate(this, changes); }
         catch (Exception e) { Console.Error.WriteLine("[alerts] " + e); }

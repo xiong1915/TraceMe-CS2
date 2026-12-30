@@ -32,10 +32,10 @@ export function fmtTime(t, full = false) {
 }
 export function fmtDuration(ms) {
   const s = Math.round(ms / 1000);
-  if (s < 90) return s + ' s';
-  if (s < 5400) return Math.round(s / 60) + ' min';
-  if (s < 129600) return (s / 3600).toFixed(1) + ' h';
-  return (s / 86400).toFixed(1) + ' d';
+  if (s < 90) return s + ' 秒';
+  if (s < 5400) return Math.round(s / 60) + ' 分钟';
+  if (s < 129600) return (s / 3600).toFixed(1) + ' 小时';
+  return (s / 86400).toFixed(1) + ' 天';
 }
 
 export function latClass(ms) {
@@ -108,6 +108,37 @@ export function popover(anchor, html, onMount) {
 document.addEventListener('pointerdown', e => { const m = $('#menu'); if (!m.hidden && !m.contains(e.target)) m.hidden = true; }, true);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') $('#menu').hidden = true; });
 
+// 独立预览，关闭后仍可回到原来的对局详情弹窗。
+export async function openMatchReport(id, session = false) {
+  const url = session ? '/api/apps/sessions/' + encodeURIComponent(id) + '/report' : '/api/cs2/matches/' + encodeURIComponent(id) + '/report?format=html';
+  const dialog = document.createElement('dialog');
+  dialog.style.width = 'min(1100px, calc(100vw - 36px))';
+  dialog.innerHTML = `
+    <div class="hd"><h2>${session ? '应用会话报告' : '对局报告'}</h2><span class="spacer"></span>
+      <button type="button" class="pill" autofocus>关闭</button>
+    </div>
+    <div class="bd" role="status">正在加载报告…</div>
+    <iframe hidden sandbox title="网络监测报告" style="width:100%;height:calc(100dvh - 120px);border:0;background:white"></iframe>`;
+  const status = dialog.querySelector('[role=status]');
+  const frame = dialog.querySelector('iframe');
+  const controller = new AbortController();
+  dialog.querySelector('button').onclick = () => dialog.close();
+  dialog.onclose = () => { controller.abort(); dialog.remove(); };
+  document.body.append(dialog);
+  dialog.showModal();
+  try {
+    const response = await fetch(url, { signal: controller.signal, cache: 'no-store' });
+    if (!response.ok) throw new Error(response.status === 404 ? '该对局记录已不存在' : 'HTTP ' + response.status);
+    const html = await response.text();
+    if (!response.headers.get('content-type')?.includes('text/html') || !html.trim()) throw new Error('未收到有效的报告页面');
+    frame.srcdoc = html;
+    frame.hidden = false;
+    status.hidden = true;
+  } catch (error) {
+    if (dialog.open) status.textContent = '无法加载报告：' + error.message;
+  }
+}
+
 /** Opens the shared <dialog>. Resolves with the form's submit value or null when cancelled. */
 export function openDialog(html, { onMount, onSubmit } = {}) {
   const d = $('#dlg');
@@ -145,3 +176,10 @@ export function setHtml(el, html) {
   if (el._html === html) return false;
   el._html = html; el.innerHTML = html; return true;
 }
+
+export function eventText(e) {
+  const msg = e.message || '';
+  return e.type === 'route' ? msg.replace(': route change — ', '：路由变更 · ')
+    .replace(/\bhop (\d+):/g, '第 $1 跳：').replace(/\(\+(\d+) more\)/, '（另有 $1 处）') : msg;
+}
+export const eventType = type => ({alert:'告警',route:'路由变更',info:'信息',error:'错误'})[type] || type;

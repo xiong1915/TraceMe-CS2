@@ -1,3 +1,4 @@
+import { eventText, eventType } from './util.js';
 import { get, del } from './api.js';
 import { $, esc, fmtTime, store, toast } from './util.js';
 
@@ -25,7 +26,7 @@ export function mount(root) {
     if (dead) return;
     $('#list', root).innerHTML = items.length ? items.map(e =>
       `<div class="item"><span class="sev ${e.severity}"></span><span class="t">${fmtTime(e.t, true)}</span>
-       <span class="grow">${esc(e.message)}</span>${e.tid ? `<a href="#/t/${e.tid}" class="badge plain">${esc(name(e.tid))}</a>` : ''}<span class="badge plain">${esc(e.type)}</span></div>`).join('')
+       <span class="grow">${esc(eventText(e))}</span>${e.tid ? `<a href="#/t/${e.tid}" class="badge plain">${esc(name(e.tid))}</a>` : ''}<span class="badge plain">${esc(eventType(e.type))}</span></div>`).join('')
       : '<div class="empty"><h2>暂无事件</h2>告警、路由变化、CS2 对局提醒及错误会显示在这里。</div>';
     $('#more', root).hidden = !more;
   }

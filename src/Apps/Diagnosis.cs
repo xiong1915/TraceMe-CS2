@@ -62,7 +62,7 @@ public static class Diagnosis
     static bool IsPrivate(string? addr) =>
         addr != null && IPAddress.TryParse(addr, out var ip) && NetClass.Classify(ip) is IpKind.Private or IpKind.LinkLocal or IpKind.Loopback;
 
-    static string Label(HopInput h) => h.Address == null ? $"hop {h.Hop}" : $"hop {h.Hop} ({(string.IsNullOrEmpty(h.Name) ? h.Address : h.Name)})";
+    static string Label(HopInput h) => h.Address == null ? $"第 {h.Hop} 跳" : $"第 {h.Hop} 跳 ({(string.IsNullOrEmpty(h.Name) ? h.Address : h.Name)})";
 
     public static DiagnosisResult Analyze(IReadOnlyList<HopInput> all, bool destReached, DiagnosisOptions? opt = null, IReadOnlyList<HopInput>? recent = null)
     {
@@ -72,16 +72,16 @@ public static class Diagnosis
         r.Samples = hops.Select(h => h.Sent).DefaultIfEmpty(0).Max();
         if (hops.Count == 0 || r.Samples < o.MinSamples)
         {
-            r.Headline = $"Collecting data… {r.Samples} of {o.MinSamples} traces needed for a verdict.";
+            r.Headline = $"正在采集数据，已完成 {r.Samples} 次追踪，至少需要 {o.MinSamples} 次。";
             return r;
         }
         var responders = hops.Where(h => h.Recv > 0).ToList();
         if (responders.Count == 0)
         {
             r.Code = "no_response"; r.Status = "warn";
-            r.Headline = "No router or server answered the probes.";
-            r.Evidence.Add("Every hop timed out. Either there is no connectivity, or ICMP replies are blocked on this path.");
-            r.Advice.Add("Check that you are online, then try the UDP or TCP trace method (some networks drop ICMP).");
+            r.Headline = "路由器和服务器均未响应探测。";
+            r.Evidence.Add("每一跳均超时，可能是网络中断或沿途设备拦截了 ICMP 响应。");
+            r.Advice.Add("请确认网络已连接，再尝试 UDP 或 TCP 追踪。");
             return r;
         }
 
@@ -91,7 +91,7 @@ public static class Diagnosis
         r.DestLoss = Math.Round(dest.LossPct, 2); r.DestAvg = dest.Avg; r.DestJitter = dest.Jitter; r.DestMax = dest.Max;
         if (dest.Avg is double da && dest.Recv >= 2) r.Mos = Mos.Compute(da, dest.Jitter ?? 0, dest.LossPct);
         if (!destReached)
-            r.Evidence.Add($"The destination does not answer probes, so the analysis covers the path up to {Label(dest)}. Game servers often ignore ICMP — a UDP or TCP trace may reach them.");
+            r.Evidence.Add($"目标未响应探测，目前只能分析到{Label(dest)}。游戏服务器可能忽略 ICMP，可尝试 UDP 或 TCP 追踪。");
 
         int half = Math.Max(5, o.MinSamples / 2);
         var segs = BuildSegments(eff, o, dest);
@@ -110,7 +110,7 @@ public static class Diagnosis
 
         // hops that show loss which does not persist: rate limiting, worth telling the user to ignore
         foreach (var h in eff.Where(h => h.Recv > 0 && h.Sent >= half && h.LossPct >= Math.Max(10, o.LossWarn * 3) && (lossStart == null || h.Hop < lossStart.Hop)))
-            r.Evidence.Add($"{Label(h)} shows {Fmt(h.LossPct)}% loss, but the hops after it do not — that router just rate-limits its replies. It is not real packet loss.");
+            r.Evidence.Add($"{Label(h)}有 {Fmt(h.LossPct)}% 的探测未响应，后续节点正常。该路由器可能限制响应频率，不能据此认定发生丢包。");
 
         string? segOfLoss = null;
         if (lossStart != null)
@@ -121,22 +121,22 @@ public static class Diagnosis
             var after = eff.Where(x => x.Hop > lossStart.Hop && x.Recv > 0).ToList();
             r.Hop = lossStart.Hop;
             r.Evidence.Insert(0, after.Count > 0
-                ? $"Packet loss begins at {Label(lossStart)} ({Fmt(lossStart.LossPct)}%) and continues through the remaining hops ({Fmt(after.Min(x => x.LossPct))}–{Fmt(after.Max(x => x.LossPct))}%)."
-                : $"Packet loss of {Fmt(lossStart.LossPct)}% is measured at {Label(lossStart)}.");
+                ? $"从{Label(lossStart)}开始出现探测丢包（{Fmt(lossStart.LossPct)}%），后续节点也有丢包（{Fmt(after.Min(x => x.LossPct))}–{Fmt(after.Max(x => x.LossPct))}%）。"
+                : $"{Label(lossStart)}的探测丢包率为 {Fmt(lossStart.LossPct)}%。");
             if (lossStart.Hop > 1 && eff.Any(x => x.Hop < lossStart.Hop && x.Recv > 0)) // by construction no earlier hop has loss that persists
-                r.Evidence.Add($"No real packet loss before hop {lossStart.Hop}: the path up to there is fine.");
+                r.Evidence.Add($"第 {lossStart.Hop} 跳之前未发现持续丢包。");
             r.Code = segOfLoss switch { "local" => "local", "isp" => "isp", "transit" => "transit", _ => "server" };
             r.Side = r.Code switch { "local" => "yours", "isp" => "isp", "transit" => "internet", _ => "server" };
             r.Status = dest.LossPct >= o.LossBad ? "bad" : "warn";
             string where = Label(lossStart);
             r.Headline = r.Code switch
             {
-                "local" => $"The problem is on your side: packet loss starts at your own router/PC — {where}.",
-                "isp" => $"The problem is in your ISP's network: packet loss starts at {where}.",
-                "transit" => $"The problem is on the internet between your ISP and the server: packet loss starts at {where}.",
+                "local" => $"探测丢包始于本机或路由器附近的{where}。",
+                "isp" => $"探测丢包始于运营商网络的{where}。",
+                "transit" => $"探测丢包始于运营商与服务器之间的{where}。",
                 _ => lossStart.Hop == dest.Hop && !destReached
-                    ? $"Packet loss appears only at the end of the path — {where}: the server or its network, not your connection."
-                    : $"Your connection is fine up to the server's network: packet loss appears at {where}, close to the server."
+                    ? $"仅在路径末端的{where}出现探测丢包，可能与服务器或其所在网络有关。"
+                    : $"前段线路正常，探测丢包出现在靠近服务器的{where}。"
             };
             r.Advice.AddRange(AdviceFor(r.Code, lossStart));
             r.Confidence = r.Samples >= 100 && dest.LossPct >= o.LossWarn * 2 ? "high" : r.Samples >= 50 ? "medium" : "low";
@@ -162,13 +162,13 @@ public static class Diagnosis
             r.Code = seg?.Id switch { "local" => "local", "isp" => "isp", "transit" => "transit", _ => "server" };
             r.Side = r.Code switch { "local" => "yours", "isp" => "isp", "transit" => "internet", _ => "server" };
             r.Status = "warn";
-            r.Evidence.Insert(0, $"Latency is unstable (jitter {Fmt(dest.Jitter!.Value)} ms at the destination) and the instability starts at {Label(jitterStart)} ({Fmt(jitterStart.Jitter ?? 0)} ms).");
+            r.Evidence.Insert(0, $"末端抖动为 {Fmt(dest.Jitter!.Value)} ms，波动始于{Label(jitterStart)}（{Fmt(jitterStart.Jitter ?? 0)} ms）。");
             r.Headline = r.Code switch
             {
-                "local" => $"No packet loss, but your connection is unstable: jitter starts at your own router/PC — {Label(jitterStart)} — usually Wi‑Fi interference or a busy network.",
-                "isp" => $"No packet loss, but latency is unstable from {Label(jitterStart)} — your ISP's network.",
-                "transit" => $"No packet loss, but latency is unstable from {Label(jitterStart)} on the internet path.",
-                _ => $"No packet loss, but latency is unstable near the server ({Label(jitterStart)})."
+                "local" => $"未发现丢包，抖动始于本机或路由器附近的{Label(jitterStart)}，可能与无线干扰或网络繁忙有关。",
+                "isp" => $"未发现丢包，延迟从运营商网络的{Label(jitterStart)}开始波动。",
+                "transit" => $"未发现丢包，延迟从跨网线路的{Label(jitterStart)}开始波动。",
+                _ => $"未发现丢包，服务器附近延迟不稳定（{Label(jitterStart)}）。"
             };
             r.Advice.AddRange(AdviceFor(r.Code == "local" ? "jitter_local" : r.Code, jitterStart));
             r.Confidence = r.Samples >= 100 ? "medium" : "low";
@@ -190,21 +190,21 @@ public static class Diagnosis
                 var seg = segs.FirstOrDefault(s => s.Id == SegmentOf(segs, jump.Hop));
                 if (seg != null) { seg.Culprit = true; seg.Status = "warn"; }
                 r.Hop = jump.Hop;
-                r.Evidence.Insert(0, $"Latency jumps by {Fmt(best, 0)} ms at {Label(jump)} and stays high from there.");
-                r.Headline = $"No packet loss, but latency to the server is high ({Fmt(avg, 0)} ms); most of it is added at {Label(jump)}.";
+                r.Evidence.Insert(0, $"延迟在{Label(jump)}增加 {Fmt(best, 0)} ms，此后保持较高水平。");
+                r.Headline = $"未发现丢包，但到服务器的延迟偏高（{Fmt(avg, 0)} ms），主要增幅出现在{Label(jump)}。";
             }
-            else r.Headline = $"No packet loss, but latency to the server is high ({Fmt(avg, 0)} ms) all along the path — likely distance to the server.";
-            r.Advice.Add("A long distance adds latency that nothing on your side can fix; choose a closer server or region in the game if possible.");
+            else r.Headline = $"未发现丢包，但全程延迟偏高（{Fmt(avg, 0)} ms），可能与服务器距离有关。";
+            r.Advice.Add("如游戏允许，可选择距离更近的服务器或地区。");
             r.Confidence = "medium";
         }
 
         if (r.Code == "insufficient")
         {
             r.Code = "ok"; r.Side = "none"; r.Status = "ok";
-            r.Headline = "No packet loss detected — your connection to this server looks healthy.";
+            r.Headline = "未发现丢包，当前探测路径状况良好。";
             r.Confidence = r.Samples >= 100 ? "high" : "medium";
-            if (dest.Avg != null) r.Evidence.Add($"Latency {Fmt(dest.Avg.Value)} ms average, {Fmt(dest.Max ?? dest.Avg.Value)} ms worst, jitter {Fmt(dest.Jitter ?? 0)} ms over {dest.Sent} samples.");
-            r.Advice.Add("If you still see lag or rubber-banding in game, the cause is probably not the network path (try the game's own network graph, or the server's load).");
+            if (dest.Avg != null) r.Evidence.Add($"共 {dest.Sent} 次采样，平均延迟 {Fmt(dest.Avg.Value)} ms，最高 {Fmt(dest.Max ?? dest.Avg.Value)} ms，抖动 {Fmt(dest.Jitter ?? 0)} ms。");
+            r.Advice.Add("如仍有卡顿或回弹，请查看游戏内网络统计及服务器负载。");
         }
 
         r.Segments = segs;
@@ -226,7 +226,7 @@ public static class Diagnosis
         bool ended = haveRecent && rh!.LossPct < o.LossWarn;
         string Cap(string c, string max) => (c, max) switch { ("high", _) => max, ("medium", "low") => "low", _ => c };
 
-        if (lostN < 20) { r.Confidence = "low"; r.Evidence.Add($"Only {lostN} probe{(lostN == 1 ? " was" : "s were")} lost, which is weak evidence on its own."); }
+        if (lostN < 20) { r.Confidence = "low"; r.Evidence.Add($"仅有 {lostN} 个探测包未返回，证据有限。"); }
 
         if (ended && lostN < 20)
         {
@@ -234,17 +234,17 @@ public static class Diagnosis
             var seg = segs.FirstOrDefault(s => s.Culprit);
             if (seg != null) { seg.Culprit = false; seg.Status = "warn"; }
             r.Code = "burst"; r.Side = "none"; r.Status = "warn"; r.Confidence = "low";
-            r.Headline = $"A short burst of packet loss started at {Label(lossStart)}, but the last {o.RecentSec} seconds are clean — nothing is wrong right now.";
-            r.Evidence[0] = $"{Fmt(lossStart.LossPct)}% of probes were lost from {Label(lossStart)} onward ({lostN} probes), then it stopped.";
+            r.Headline = $"{Label(lossStart)}曾出现短时探测丢包，最近 {o.RecentSec} 秒正常，当前未发现异常。";
+            r.Evidence[0] = $"从{Label(lossStart)}起有 {Fmt(lossStart.LossPct)}% 的探测包未返回（共 {lostN} 个），随后恢复。";
             r.Advice.Clear();
-            r.Advice.Add("Nothing to fix now. If the game stuttered at that moment, note the time; one-off bursts often come from Wi‑Fi, a busy modem or a background upload.");
-            r.Advice.Add("If it keeps happening at the same point (for example while the game loads), look at what else uses your upload at that time.");
-            r.Advice.Add("Compare with the game's own packet-loss figure: loss that only the probes see is not loss your game suffers.");
+            r.Advice.Add("目前无需处理。若当时游戏卡顿，请记下时间，排查无线干扰、调制解调器负载和后台上传。");
+            r.Advice.Add("若总在同一阶段发生（如加载游戏时），请检查当时的上传流量。");
+            r.Advice.Add("请对照游戏自身的丢包统计，探测丢包不等于游戏丢包。");
             return;
         }
         if (ended)
         {
-            r.Evidence.Add($"The last {o.RecentSec} seconds show no loss at {Label(lossStart)}, so the problem may have stopped.");
+            r.Evidence.Add($"最近 {o.RecentSec} 秒内{Label(lossStart)}没有丢包，问题可能已消失。");
             r.Confidence = Cap(r.Confidence, "medium");
         }
         else if (haveRecent && lostN >= 1)
@@ -253,12 +253,12 @@ public static class Diagnosis
             int earlierSent = lossStart.Sent - rh.Sent, earlierLost = lostN - recentLost;
             if (earlierSent >= 15 && earlierLost * 100.0 / earlierSent < o.LossWarn)
             {
-                r.Evidence.Add($"The loss only began within the last {o.RecentSec} seconds; wait to see whether it continues before acting on it.");
+                r.Evidence.Add($"丢包刚在最近 {o.RecentSec} 秒内出现，请先观察是否持续。");
                 r.Confidence = "low";
             }
         }
         if (!destReached && r.Code != "server")
-            r.Evidence.Add("The server itself never answers probes, so this cannot be confirmed to affect your game traffic. If the game reports no loss, treat it as probe-specific.");
+            r.Evidence.Add("服务器始终未响应探测，无法确认游戏流量是否受影响。若游戏未报告丢包，请仅按探测异常处理。");
     }
 
     static IEnumerable<string> AdviceFor(string code, HopInput h)
@@ -266,25 +266,25 @@ public static class Diagnosis
         switch (code)
         {
             case "local":
-                yield return "Use a wired (Ethernet) connection instead of Wi‑Fi, or move closer to the router.";
-                yield return "Restart the router and close uploads/streams on other devices — saturated upload causes loss and lag spikes.";
-                yield return "If it persists with a cable, replace the cable or router.";
+                yield return "建议使用网线连接，或靠近无线路由器。";
+                yield return "可尝试重启路由器，暂停其他设备的上传和直播。上传带宽占满可能导致丢包和延迟突增。";
+                yield return "若有线连接仍有问题，可尝试更换网线或路由器。";
                 break;
             case "jitter_local":
-                yield return "Jitter at the first hop is typical of Wi‑Fi interference or a busy network: switch to Ethernet or a 5 GHz channel.";
-                yield return "Pause downloads and uploads on other devices while gaming.";
+                yield return "第一跳抖动常与无线干扰或网络繁忙有关，建议改用网线或 5 GHz 无线网络。";
+                yield return "游戏期间暂停其他设备的上传和下载。";
                 break;
             case "isp":
-                yield return "Restart your modem; if the loss stays, contact your ISP and send them this report.";
-                yield return "Check whether it happens at certain times only (evening congestion) — the timeline shows when.";
+                yield return "可尝试重启调制解调器。若仍持续丢包，请联系运营商并提供本报告。";
+                yield return "请对照时间轴，检查问题是否只出现在晚高峰等特定时段。";
                 break;
             case "transit":
-                yield return "This is a routing or peering problem between your ISP and the server; you can report it to your ISP, who can sometimes reroute.";
-                yield return "A VPN or gaming-route service that uses a different path can help.";
+                yield return "问题可能出在运营商到服务器的路由或互联线路，可向运营商反馈并咨询能否调整路由。";
+                yield return "使用其他线路的网络服务可能有所帮助。";
                 break;
             default:
-                yield return "Your connection is not the cause. Try another server/region, or wait — the server or its hosting network is dropping packets.";
-                yield return "If the destination only drops ICMP, repeat the trace with the UDP or TCP method to be sure.";
+                yield return "服务器或其所在网络可能存在丢包，可尝试切换服务器或地区，或稍后再试。";
+                yield return "若只有 ICMP 探测异常，请改用 UDP 或 TCP 追踪复核。";
                 break;
         }
     }
@@ -325,10 +325,10 @@ public static class Diagnosis
                 Status = rep == null ? "unknown" : "good"
             });
         }
-        Add("local", "Your PC & router", 0, localEnd);
-        Add("isp", "Your ISP", localEnd + 1, ispEnd);
-        Add("transit", "The internet", ispEnd + 1, serverStart - 1);
-        Add("server", "Game server", serverStart, n - 1);
+        Add("local", "本机与路由器", 0, localEnd);
+        Add("isp", "宽带运营商", localEnd + 1, ispEnd);
+        Add("transit", "跨网互联", ispEnd + 1, serverStart - 1);
+        Add("server", "游戏服务器", serverStart, n - 1);
         return segs;
     }
 }

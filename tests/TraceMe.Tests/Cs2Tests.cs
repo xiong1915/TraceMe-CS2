@@ -425,6 +425,9 @@ public class Cs2Tests
         };
 
         var html = Cs2ReportGenerator.BuildHtml(m, samples, routes, anomalies);
+        Assert.Contains(">竞技<", html);
+        Assert.Contains(">警告<", html);
+        Assert.DoesNotContain(">warn<", html);
         for (int i = 1; i <= 15; i++) Assert.Contains($"<h2>{i}. ", html);
 
         var json = Cs2ReportGenerator.BuildJson(m, samples, routes, anomalies);

@@ -698,6 +698,7 @@ public sealed class Cs2MonitorService : IDisposable
                 autoStart = Cs2TrayService.IsAutoStartEnabled(),
                 ringBufferCount = _ring.Count,
                 ringBufferCapacity = _ring.Capacity,
+                sampleIntervalMs = _cfg.SampleIntervalMs,
                 serverFormula = Cs2ServerStats.FormulaDescription
             };
         }

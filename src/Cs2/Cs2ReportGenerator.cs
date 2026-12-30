@@ -22,6 +22,23 @@ public static class Cs2ReportGenerator
     static string Ts(long? ms) => ms == null ? "—" : DateTimeOffset.FromUnixTimeMilliseconds(ms.Value).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss");
     static string Dur(long ms) => TimeSpan.FromMilliseconds(Math.Max(0, ms)).ToString(@"hh\:mm\:ss");
 
+    static string ModeZh(string? mode) => mode?.ToLowerInvariant() switch
+    {
+        "competitive" => "竞技", "casual" => "休闲", "deathmatch" => "死亡竞赛",
+        "wingman" or "scrimcomp2v2" => "搭档", "premier" => "优先模式",
+        "gungameprogressive" => "军备竞赛", "custom" => "自定义", "training" => "训练",
+        null or "" or "unknown" => "未知模式", _ => mode
+    };
+
+    static string StatusZh(string status) => status switch
+    {
+        "critical" => "严重", "bad" => "异常", "warn" => "警告", "info" => "提示",
+        "ok" => "正常", "no_response" => "无响应", "icmp_restricted" => "ICMP 受限",
+        "unknown" => "未知", _ => status
+    };
+
+    static string? IspZh(string? isp) => isp == "Private network" ? "专用网络" : isp;
+
     static string EndpointLabel(Cs2MatchRecord m) => m.EndpointType switch
     {
         Cs2EndpointType.SdrRelay => "Steam SDR 中继节点（非直连游戏服）",
@@ -50,7 +67,7 @@ public static class Cs2ReportGenerator
     {
         var sb = new StringBuilder();
         sb.AppendLine("# TraceMe CS2 对局诊断报告");
-        sb.AppendLine($"# 对局ID,{m.Id},地图,{m.Map ?? "不可用"},模式,{m.Mode ?? "不可用"},服务器,{m.ServerIp ?? "未知"}:{m.ServerPort},类型,{EndpointLabel(m)},运营商,{m.Isp ?? "未知"},ASN,{m.Asn ?? "未知"},评级,{m.QualityGrade}");
+        sb.AppendLine($"# 对局ID,{m.Id},地图,{m.Map ?? "不可用"},模式,{ModeZh(m.Mode)},服务器,{m.ServerIp ?? "未知"}:{m.ServerPort},类型,{EndpointLabel(m)},运营商,{IspZh(m.Isp) ?? "未知"},ASN,{m.Asn ?? "未知"},评级,{m.QualityGrade}");
         sb.AppendLine("时间,时间戳_ms,服务器IP,是否SDR,主动探测延迟_ms,主动探测抖动_ms,主动探测丢包_pct,探测状态,游戏报告延迟_ms,游戏报告抖动_ms,游戏报告丢包_pct,Tick遗漏,指令遗漏,UDP到达间隔均值_ms,UDP到达间隔抖动_ms,UDP最大间隔_ms,UDP异常间隔数,本地网关延迟_ms,本地网关丢包_pct,参考节点延迟_ms,网卡错误增量,状态,路由跳变");
         foreach (var s in samples)
         {
@@ -70,7 +87,7 @@ public static class Cs2ReportGenerator
         foreach (var a in anomalies)
         {
             sb.AppendLine(string.Join(',',
-                CsvCell(a.Id), CsvCell(Ts(a.Started)), a.DurationMs, CsvCell(a.Type), CsvCell(a.Severity),
+                CsvCell(a.Id), CsvCell(Ts(a.Started)), a.DurationMs, CsvCell(a.Type), CsvCell(StatusZh(a.Severity)),
                 a.IsManual ? "是" : "否", CsvCell(a.Summary), CsvCell(a.Diagnosis?.Location), CsvCell(a.Diagnosis?.ConfidenceLevel)));
         }
         // UTF-8 BOM 保证 Excel 直接打开中文不乱码
@@ -115,7 +132,7 @@ public static class Cs2ReportGenerator
         // 1. 对局基本信息
         sb.Append("<h2>1. 对局基本信息</h2><div class='grid'>");
         sb.Append($"<div class='kpi'><span>对局唯一 ID</span><b style='font-size:13px'>{E(m.Id)}</b></div>");
-        sb.Append($"<div class='kpi'><span>地图 / 模式</span><b>{E(m.Map ?? "不可用")}</b><span class='mute'>{E(m.Mode ?? "未知模式")}</span></div>");
+        sb.Append($"<div class='kpi'><span>地图 / 模式</span><b>{E(m.Map ?? "不可用")}</b><span class='mute'>{E(ModeZh(m.Mode))}</span></div>");
         sb.Append($"<div class='kpi'><span>比分与结果</span><b>{(m.ScoreCt != null ? $"{m.ScoreCt} : {m.ScoreT}" : "不可用")}</b><span>{E(ResultZh(m.Result))}</span></div>");
         sb.Append($"<div class='kpi'><span>开始 / 结束 / 时长</span><b style='font-size:13px'>{Dur(m.DurationMs)}</b><span>{Ts(m.Started)} → {Ts(m.Ended)}</span></div>");
         sb.Append("</div>");
@@ -139,7 +156,7 @@ public static class Cs2ReportGenerator
 
         // 3. 运营商与 ASN
         sb.Append("<h2>3. 运营商与 ASN</h2><div class='grid'>");
-        sb.Append($"<div class='kpi'><span>运营商</span><b style='font-size:15px'>{E(m.Isp ?? "未知")}</b></div>");
+        sb.Append($"<div class='kpi'><span>运营商</span><b style='font-size:15px'>{E(IspZh(m.Isp) ?? "未知")}</b></div>");
         sb.Append($"<div class='kpi'><span>ASN</span><b>{E(m.Asn ?? "未知")}</b></div>");
         sb.Append($"<div class='kpi'><span>归属地</span><b style='font-size:15px'>{E(m.Region ?? "未知")}</b></div>");
         sb.Append($"<div class='kpi'><span>链路类型</span><b style='font-size:15px'>{(m.IsSdr ? "SDR 中继" : "直连")}</b></div></div>");
@@ -149,7 +166,7 @@ public static class Cs2ReportGenerator
         sb.Append($"<div class='kpi'><span>质量评级</span><b>{E(m.QualityGrade)}</b><span>{(m.QualityScore != null ? $"{m.QualityScore:0.0} 分" : "样本不足")}</span></div>");
         sb.Append($"<div class='kpi'><span>平均 / 最低 / 最高延迟</span><b style='font-size:15px'>{F(m.AvgRttMs, " ms")}</b><span>{F(m.MinRttMs)} / {F(m.MaxRttMs)} ms</span></div>");
         sb.Append($"<div class='kpi'><span>P95 / P99 延迟</span><b style='font-size:15px'>{F(m.P95RttMs, " ms")}</b><span>P99：{F(m.P99RttMs, " ms")}</span></div>");
-        sb.Append($"<div class='kpi'><span>主动探测丢包</span><b>{F(m.AvgProbeLossPct, "%")}</b><span>{E(Cs2FaultLocator.ProbeStatusZh(m.ProbeStatus))}</span></div>");
+        sb.Append($"<div class='kpi'><span>主动探测丢包</span><b>{F(m.ProbeStatus is "icmp_restricted" or "no_response" ? null : m.AvgProbeLossPct, "%")}</b><span>{E(Cs2FaultLocator.ProbeStatusZh(m.ProbeStatus))}</span></div>");
         sb.Append($"<div class='kpi'><span>游戏报告丢包</span><b>{F(m.AvgGameLossPct, "%")}</b><span>峰值 {F(m.MaxGameLossPct, "%")}</span></div>");
         sb.Append($"<div class='kpi'><span>抖动 / 尖峰次数</span><b>{F(m.AvgJitterMs, " ms")}</b><span>尖峰 {m.SpikeCount} 次</span></div>");
         sb.Append($"<div class='kpi'><span>异常次数 / 累计时长</span><b>{m.AnomalyCount} 次</b><span>{Dur(m.AnomalyDurationMs)}</span></div>");
@@ -169,7 +186,7 @@ public static class Cs2ReportGenerator
             foreach (var a in anomalies.OrderBy(x => x.Started))
             {
                 string sc = a.Severity == "critical" ? "bad" : a.Severity == "warn" ? "warn" : "ok";
-                sb.Append($"<tr><td>{Ts(a.Started)}</td><td>{E(a.Type)}{(a.IsManual ? " <span class='tag'>手动</span>" : "")}</td><td><span class='tag {sc}'>{E(a.Severity)}</span></td><td>{a.DurationMs / 1000.0:0.0}s</td><td>{E(a.Summary)}</td><td>{E(a.Diagnosis?.Location ?? "—")}</td></tr>");
+                sb.Append($"<tr><td>{Ts(a.Started)}</td><td>{E(a.Type)}{(a.IsManual ? " <span class='tag'>手动</span>" : "")}</td><td><span class='tag {sc}'>{E(StatusZh(a.Severity))}</span></td><td>{a.DurationMs / 1000.0:0.0}s</td><td>{E(a.Summary)}</td><td>{E(a.Diagnosis?.Location ?? "—")}</td></tr>");
             }
             sb.Append("</tbody></table>");
         }
@@ -210,7 +227,7 @@ public static class Cs2ReportGenerator
             sb.Append("<table><thead><tr><th>跳数</th><th>IP 地址</th><th>归属/运营商/ASN</th><th>平均延迟</th><th>探测丢包</th><th>状态</th></tr></thead><tbody>");
             foreach (var h in latest.Hops)
             {
-                sb.Append($"<tr><td>{h.Hop}</td><td>{E(h.Ip ?? "无回应 (*)")}</td><td>{E(string.Join(" · ", new[] { h.Asn, h.Isp, h.Region }.Where(x => !string.IsNullOrEmpty(x))))}</td><td>{F(h.AvgMs, " ms")}</td><td>{F(h.LossPct, "%")}</td><td>{E(h.Status)}</td></tr>");
+                sb.Append($"<tr><td>{h.Hop}</td><td>{E(h.Ip ?? "无回应 (*)")}</td><td>{E(string.Join(" · ", new[] { h.Asn, IspZh(h.Isp), h.Region }.Where(x => !string.IsNullOrEmpty(x))))}</td><td>{F(h.AvgMs, " ms")}</td><td>{F(h.Status == "no_response" ? null : h.LossPct, "%")}</td><td>{E(StatusZh(h.Status))}</td></tr>");
             }
             sb.Append("</tbody></table>");
         }
@@ -404,7 +421,7 @@ public static class Cs2ReportGenerator
         Line($"生成时间：{Ts(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())}  |  主机：{Environment.MachineName}  |  本地被动监测报告", mutePaint, smallFont);
 
         Section("1. 对局基本信息");
-        Line($"对局 ID：{m.Id}  |  地图：{m.Map ?? "不可用"}  |  模式：{m.Mode ?? "未知"}");
+        Line($"对局 ID：{m.Id}  |  地图：{m.Map ?? "不可用"}  |  模式：{ModeZh(m.Mode)}");
         Line($"比分：{(m.ScoreCt != null ? $"{m.ScoreCt}:{m.ScoreT}" : "不可用")} ({ResultZh(m.Result)})  |  时长：{Dur(m.DurationMs)}  ({Ts(m.Started)} → {Ts(m.Ended)})");
         if (m.BoundaryUncertain) Line($"提示：{m.UncertaintyNote ?? "对局边界待确认"}", mutePaint);
 
@@ -413,12 +430,12 @@ public static class Cs2ReportGenerator
         foreach (var ev in m.ServerEvidence.Take(4)) Line($"• {ev}", mutePaint, smallFont);
 
         Section("3. 运营商与 ASN");
-        Line($"运营商：{m.Isp ?? "未知"}  |  ASN：{m.Asn ?? "未知"}  |  归属地：{m.Region ?? "未知"}");
+        Line($"运营商：{IspZh(m.Isp) ?? "未知"}  |  ASN：{m.Asn ?? "未知"}  |  归属地：{m.Region ?? "未知"}");
 
         Section("4. 整场质量概览");
         Line($"评级：{m.QualityGrade} ({(m.QualityScore != null ? $"{m.QualityScore:0.0}分" : "样本不足")})  |  采样数：{m.SampleCount}");
         Line($"延迟 Avg/Min/Max：{F(m.AvgRttMs, "ms")} / {F(m.MinRttMs, "ms")} / {F(m.MaxRttMs, "ms")}  |  P95/P99：{F(m.P95RttMs, "ms")} / {F(m.P99RttMs, "ms")}");
-        Line($"主动探测丢包：{F(m.AvgProbeLossPct, "%")} ({Cs2FaultLocator.ProbeStatusZh(m.ProbeStatus)})  |  游戏报告丢包：{F(m.AvgGameLossPct, "%")}");
+        Line($"主动探测丢包：{F(m.ProbeStatus is "icmp_restricted" or "no_response" ? null : m.AvgProbeLossPct, "%")} ({Cs2FaultLocator.ProbeStatusZh(m.ProbeStatus)})  |  游戏报告丢包：{F(m.AvgGameLossPct, "%")}");
         Line($"抖动：{F(m.AvgJitterMs, "ms")}  |  尖峰：{m.SpikeCount} 次  |  异常：{m.AnomalyCount} 次  |  掉线/重连：{m.DisconnectCount}/{m.ReconnectCount}");
 
         Section("5. 延迟 / 丢包 / 抖动曲线");
@@ -427,7 +444,7 @@ public static class Cs2ReportGenerator
         Section("6. 异常时间线");
         if (anomalies.Count == 0) Line("未记录到异常事件或手动打点。", mutePaint);
         else foreach (var a in anomalies.OrderBy(x => x.Started).Take(12))
-            Line($"{Ts(a.Started)} [{a.Severity}] {a.Type}{(a.IsManual ? "(手动)" : "")} {a.DurationMs / 1000.0:0.0}s — {a.Summary}", bodyPaint, smallFont);
+            Line($"{Ts(a.Started)} [{StatusZh(a.Severity)}] {a.Type}{(a.IsManual ? "(手动)" : "")} {a.DurationMs / 1000.0:0.0}s — {a.Summary}", bodyPaint, smallFont);
 
         Section("7. 最严重异常事件");
         Line(worst == null ? "无异常事件。" : $"{worst.Type} ({Ts(worst.Started)}, {worst.DurationMs / 1000.0:0.0}s)：{worst.Summary}");
@@ -445,7 +462,7 @@ public static class Cs2ReportGenerator
         Line("注：主动探测路径可能与 CS2 实际游戏 UDP/SDR 路径存在差异。", mutePaint, smallFont);
         if (routes.Count == 0) Line("暂无逐跳路由快照。", mutePaint);
         else foreach (var h in routes[^1].Hops.Take(16))
-            Line($"#{h.Hop} {h.Ip ?? "*"}  {h.Asn ?? ""} {h.Isp ?? ""}  {F(h.AvgMs, "ms")}  丢包 {F(h.LossPct, "%")}", bodyPaint, smallFont);
+            Line($"#{h.Hop} {h.Ip ?? "*"}  {h.Asn ?? ""} {IspZh(h.Isp) ?? ""}  {F(h.AvgMs, "ms")}  丢包 {F(h.Status == "no_response" ? null : h.LossPct, "%")}", bodyPaint, smallFont);
 
         Section("10. 游戏自身报告异常");
         Line($"游戏丢包：{F(m.AvgGameLossPct, "%")}  |  游戏抖动：{F(m.AvgGameJitterMs, "ms")}  |  Tick 遗漏：{FI(m.TotalTickMiss)}  |  指令遗漏：{FI(m.TotalCmdDrop)}");

@@ -107,21 +107,21 @@ public sealed class AlertEngine
 
     public static string MetricLabel(string m) => m switch
     {
-        "avg" => "avg latency", "max" => "max latency", "last" => "latency", "jitter" => "jitter", "loss" => "packet loss",
-        "noresponse" => "consecutive lost probes", "mos" => "MOS", "routechange" => "route change", _ => m
+        "avg" => "平均延迟", "max" => "最高延迟", "last" => "延迟", "jitter" => "抖动", "loss" => "探测丢包率",
+        "noresponse" => "连续探测无响应", "mos" => "MOS", "routechange" => "路由变更", _ => m
     };
 
     void Fire(AlertRule rule, TargetRunner r, HopLive hop, double value, string state)
     {
         var addr = hop.Address;
-        var hopHost = addr == null ? "no response" : (_hub.Dns.TryGet(addr, false) ?? addr);
+        var hopHost = addr == null ? "无响应" : (_hub.Dns.TryGet(addr, false) ?? addr);
         var unit = rule.Metric is "avg" or "max" or "last" or "jitter" ? " ms" : rule.Metric == "loss" ? " %" : "";
         string detail = rule.Metric == "routechange"
-            ? "route changed"
+            ? "路由已变更"
             : rule.Metric == "noresponse"
-                ? $"no response for {rule.Samples} probes"
-                : $"{MetricLabel(rule.Metric)} {value.ToString("0.##", CultureInfo.InvariantCulture)}{unit} ({rule.Op} {rule.Value.ToString("0.##", CultureInfo.InvariantCulture)}{unit}, last {rule.Samples})";
-        var msg = $"{rule.Name}: {r.Config.DisplayName} hop {hop.Hop} ({hopHost}) — {detail} [{state}]";
+                ? $"连续 {rule.Samples} 次探测无响应"
+                : $"{MetricLabel(rule.Metric)} {value.ToString("0.##", CultureInfo.InvariantCulture)}{unit} ({rule.Op} {rule.Value.ToString("0.##", CultureInfo.InvariantCulture)}{unit}，最近 {rule.Samples} 次)";
+        var msg = $"{rule.Name}: {r.Config.DisplayName} 第 {hop.Hop} 跳 ({hopHost}) — {detail} [{(state == "cleared" ? "已恢复" : state == "triggered" ? "已触发" : "仍在持续")}]";
         var ctx = new AlertContext(rule, r.Id, r.Config.DisplayName, r.Config.Host, hop.Hop, hopHost, rule.Metric, value, rule.Value, state, msg, DateTimeOffset.UtcNow);
         bool cleared = state == "cleared";
         var sound = !cleared ? rule.Actions.FirstOrDefault(a => a.Type == "sound") : null;
@@ -136,7 +136,7 @@ public sealed class AlertEngine
                 try { await AlertActions.RunAsync(_hub, ctx, action); }
                 catch (Exception e)
                 {
-                    _hub.Bus.Publish(r.Id, "error", "warn", $"Alert action '{action.Type}' for '{rule.Name}' failed: {e.Message}", toast: false);
+                    _hub.Bus.Publish(r.Id, "error", "warn", $"告警“{rule.Name}”执行操作（{action.Type}）失败： {e.Message}", toast: false);
                 }
             });
         }
@@ -155,8 +155,8 @@ public sealed class AlertEngine
     /// <summary>Fires a rule's actions with sample data so the user can verify email/webhook/script setups.</summary>
     public async Task TestAsync(AlertRule rule)
     {
-        var ctx = new AlertContext(rule, "test", "Test target", "example.com", 5, "router.example.net", rule.Metric, rule.Value + 1, rule.Value,
-            "test", $"{rule.Name}: test notification from TraceMe", DateTimeOffset.UtcNow);
+        var ctx = new AlertContext(rule, "test", "测试目标", "example.com", 5, "router.example.net", rule.Metric, rule.Value + 1, rule.Value,
+            "test", $"{rule.Name}: TraceMe 测试通知", DateTimeOffset.UtcNow);
         _hub.Bus.Publish(null, "alert", "info", ctx.Message, null,
             rule.Actions.FirstOrDefault(a => a.Type == "sound") is { } s ? (s.Sound ?? "sonar") : null, toast: true);
         foreach (var a in rule.Actions.Where(a => a.Type is "email" or "webhook" or "exec" or "script"))

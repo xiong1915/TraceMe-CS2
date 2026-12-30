@@ -77,7 +77,11 @@ function route() {
   const h = location.hash || '#/cs2';
   const menuEl = $('#menu'); if (menuEl) menuEl.hidden = true;
   current?.destroy?.(); current = null;
-  const root = $('#view'); root.innerHTML = '';
+  if ($('#dlg').open) $('#dlg').close();
+  // 页面使用事件委托，切换时同时移除旧页面注册的监听器。
+  const previous = $('#view');
+  const root = previous.cloneNode(false);
+  previous.replaceWith(root);
   document.title = 'TraceMe — CS2 网络监测';
   let nav = 'summary';
   if (h.startsWith('#/cs2/matches')) { nav = 'cs2-matches'; current = cs2Matches.mount(root); }
@@ -189,7 +193,7 @@ async function boot() {
     clock.offset = store.system.time - Date.now();
     store.settings = await get('/settings');
   } catch (e) {
-    if (e.message !== 'Authentication required') $('#view').innerHTML = `<div class="empty bad">无法连接到 TraceMe 服务：${esc(e.message)}</div>`;
+    if (e.message !== '需要登录验证') $('#view').innerHTML = `<div class="empty bad">无法连接到 TraceMe 服务：${esc(e.message)}</div>`;
     return;
   }
   const b = $('#adminBadge');
