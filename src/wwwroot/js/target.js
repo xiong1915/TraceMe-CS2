@@ -10,18 +10,18 @@ import { verdictCard, pathStrip } from './diagnosis.js';
 const WINDOWS = [['5m', 5 * 60e3], ['15m', 15 * 60e3], ['30m', 30 * 60e3], ['1h', 3600e3], ['3h', 3 * 3600e3], ['6h', 6 * 3600e3], ['12h', 12 * 3600e3], ['24h', 24 * 3600e3], ['7d', 7 * 86400e3]];
 
 const BASE_COLS = [
-  { k: 'hop', label: 'Hop', always: true },
-  { k: 'host', label: 'Host', cls: 'l', always: true },
-  { k: 'asn', label: 'AS / owner', cls: 'l' },
-  { k: 'sent', label: 'Count' },
-  { k: 'avg', label: 'Avg ms' },
-  { k: 'min', label: 'Min' },
-  { k: 'max', label: 'Max' },
-  { k: 'last', label: 'Cur' },
-  { k: 'jitter', label: 'Jitter' },
-  { k: 'loss', label: 'PL %' },
-  { k: 'band', label: 'Min – Max  (│ avg)' },
-  { k: 'spark', label: 'Recent' },
+  { k: 'hop', label: '跳数', always: true },
+  { k: 'host', label: '主机/IP', cls: 'l', always: true },
+  { k: 'asn', label: 'ASN / 运营商', cls: 'l' },
+  { k: 'sent', label: '次数' },
+  { k: 'avg', label: '均值 ms' },
+  { k: 'min', label: '最低' },
+  { k: 'max', label: '最高' },
+  { k: 'last', label: '当前' },
+  { k: 'jitter', label: '抖动' },
+  { k: 'loss', label: '丢包 %' },
+  { k: 'band', label: '范围 (│均值)' },
+  { k: 'spark', label: '趋势' },
 ];
 const colClass = c => String(c.k).replace(/[^\w-]/g, '_');
 const DEFAULT_COLS =['hop', 'host', 'sent', 'avg', 'min', 'max', 'last', 'jitter', 'loss', 'band', 'spark'];
@@ -41,27 +41,27 @@ export function mount(root, id) {
     <div class="panel"><div class="bd"><div class="strip" id="strip"></div></div></div>
     <div id="diag" class="diagpanel"></div>
     <div class="panel flush" style="margin-top:14px">
-      <div class="hd"><h3>Hops</h3><span id="scope" class="mute grow"></span>
-        <button class="sm" id="colsBtn">Columns ▾</button></div>
+      <div class="hd"><h3>逐跳路由</h3><span id="scope" class="mute grow"></span>
+        <button class="sm" id="colsBtn">显示列 ▾</button></div>
       <div class="bd" id="tbl"></div>
     </div>
     <div class="panel" style="margin-top:14px">
       <div class="hd" style="flex-wrap:wrap">
-        <h3 id="tlTitle">Timeline</h3><span class="spacer"></span>
-        <div class="seg" id="win" role="group" aria-label="Time window"></div>
-        <button class="sm" id="zoomSel" hidden>Zoom to selection</button>
-        <button class="sm" id="clrSel" hidden>Clear selection</button>
-        <button class="sm" id="addComment">+ Comment</button>
+        <h3 id="tlTitle">时序曲线</h3><span class="spacer"></span>
+        <div class="seg" id="win" role="group" aria-label="时间范围"></div>
+        <button class="sm" id="zoomSel" hidden>缩放到选区</button>
+        <button class="sm" id="clrSel" hidden>清除选区</button>
+        <button class="sm" id="addComment">+ 添加备注</button>
       </div>
-      <div class="tl-wrap" id="tlw"><canvas class="tl main" aria-label="Latency timeline"></canvas><canvas class="tl small jit" aria-label="Jitter timeline"></canvas></div>
-      <div class="legend"><span><i style="background:var(--graph-line)"></i>average</span><span><i style="background:var(--graph-band)"></i>min – max</span>
-        <span><i style="background:var(--graph-loss)"></i>packet loss</span><span><i style="background:#d97706"></i>route change</span><span><i style="background:#dc2626"></i>alert</span><span><i style="background:#2563eb"></i>comment</span>
-        <span class="spacer"></span><span>Drag on the graph to select a period · double-click to clear</span></div>
+      <div class="tl-wrap" id="tlw"><canvas class="tl main" aria-label="延迟时序图"></canvas><canvas class="tl small jit" aria-label="抖动时序图"></canvas></div>
+      <div class="legend"><span><i style="background:var(--graph-line)"></i>均值</span><span><i style="background:var(--graph-band)"></i>最低–最高</span>
+        <span><i style="background:var(--graph-loss)"></i>探测丢包</span><span><i style="background:#d97706"></i>路由变化</span><span><i style="background:#dc2626"></i>告警</span><span><i style="background:#2563eb"></i>备注</span>
+        <span class="spacer"></span><span>拖动图表选择时间段 · 双击清除</span></div>
     </div>
     <div class="panel" style="margin-top:14px">
       <div class="tabs" id="tabs">
-        <button data-tab="events">Events</button><button data-tab="routes">Route history</button>
-        <button data-tab="comments">Comments</button><button data-tab="info">Details</button>
+        <button data-tab="events">事件</button><button data-tab="routes">路由历史</button>
+        <button data-tab="comments">备注</button><button data-tab="info">参数详情</button>
       </div>
       <div id="tabbody"></div>
     </div>`;

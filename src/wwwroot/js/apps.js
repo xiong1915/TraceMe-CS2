@@ -8,14 +8,14 @@ import { drawSpark } from './graphs.js';
 const rate = v => v == null ? '–' : v * 8 >= 1e6 ? (v * 8 / 1e6).toFixed(1) + ' Mbps' : v * 8 >= 1e3 ? (v * 8 / 1e3).toFixed(0) + ' kbps' : Math.round(v * 8) + ' bps';
 const bytes = v => v == null ? '–' : v >= 1e9 ? (v / 1e9).toFixed(2) + ' GB' : v >= 1e6 ? (v / 1e6).toFixed(1) + ' MB' : v >= 1e3 ? (v / 1e3).toFixed(0) + ' KB' : v + ' B';
 const ago = t => { const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 5 ? 'now' : s < 90 ? s + ' s ago' : Math.round(s / 60) + ' min ago'; };
-const ROLE = { game: ['Game server', 'game'], udp: ['UDP traffic', ''], service: ['Web / service', ''], tcp: ['TCP', ''], local: ['Local network', ''], other: ['Other', ''] };
+const ROLE = { game: ['游戏服务器', 'game'], udp: ['UDP 流量', ''], service: ['Web/服务', ''], tcp: ['TCP 连接', ''], local: ['局域网', ''], other: ['其他', ''] };
 const modalOpen = () => $('#dlg').open || !$('#menu').hidden;
 
 function captureBanner(c) {
   if (!c) return '';
   if (c.live) return '';
-  const why = c.elevated ? esc(c.error || 'Live capture is not running.') : 'UDP game traffic can only be seen when TraceMe runs as administrator (Windows restricts the kernel network trace).';
-  return `<div class="banner" style="margin:0 0 14px"><span class="grow"><b>Limited mode:</b> ${why} Only established TCP connections are listed, so most online games will not appear.</span>${c.elevated ? '' : '<button id="capElev">Restart as administrator</button>'}</div>`;
+  const why = c.elevated ? esc(c.error || '实时抓包未运行。') : 'UDP 游戏流量仅在管理员权限下可见（Windows 限制内核网络事件采集）。';
+  return `<div class="banner" style="margin:0 0 14px"><span class="grow"><b>受限模式：</b>${why} 当前仅列出已建立的 TCP 连接，大部分 UDP 联机游戏将无法识别。</span>${c.elevated ? '' : '<button id="capElev">以管理员权限重启</button>'}</div>`;
 }
 
 // =========================================================================================================== list
@@ -25,11 +25,11 @@ function mountList(root) {
 
   root.innerHTML = `
     <div class="row pagehead" style="margin-bottom:12px">
-      <div class="grow"><h2>Apps</h2><div class="mute">See which servers an application talks to, trace them automatically and find out whether a problem is on your side.</div></div>
-      <input id="q" type="search" placeholder="Filter apps…" style="width:180px" aria-label="Filter apps" value="${esc(f.q)}">
-      <label class="ck"><input type="checkbox" id="fg" ${f.games ? 'checked' : ''}> Games only</label>
-      <label class="ck" title="Include every running program, even without network traffic"><input type="checkbox" id="fa" ${f.all ? 'checked' : ''}> All running</label>
-      <button class="primary" id="watch">+ Watch an app</button>
+      <div class="grow"><h2>应用追踪</h2><div class="mute">查看各程序的实时连接端点，自动追踪游戏服务器并诊断网络问题位置。</div></div>
+      <input id="q" type="search" placeholder="筛选应用…" style="width:180px" aria-label="筛选应用" value="${esc(f.q)}">
+      <label class="ck"><input type="checkbox" id="fg" ${f.games ? 'checked' : ''}> 仅看游戏</label>
+      <label class="ck" title="显示全部运行中的进程"><input type="checkbox" id="fa" ${f.all ? 'checked' : ''}> 全部进程</label>
+      <button class="primary" id="watch">+ 监控应用</button>
     </div>
     <div id="cap"></div><div id="body"></div>`;
 
@@ -60,7 +60,7 @@ function mountList(root) {
       loadGames();
       return;
     }
-    setHtml(body, `<div class="panel flush"><table><thead><tr><th class="l">Application</th><th class="l hm">Status</th><th class="hm">Traffic</th><th class="l hm">Servers</th><th class="l">Auto-trace</th><th class="l hm">Verdict</th><th class="hm"></th></tr></thead><tbody>${apps.map(row).join('')}</tbody></table></div>`);
+    setHtml(body, `<div class="panel flush"><table><thead><tr><th class="l">应用程序</th><th class="l hm">状态</th><th class="hm">实时流量</th><th class="l hm">端点</th><th class="l">自动追踪</th><th class="l hm">诊断结论</th><th class="hm"></th></tr></thead><tbody>${apps.map(row).join('')}</tbody></table></div>`);
   }
 
   function popular() { return (games.length ? games : [{ exe: 'cod.exe', name: 'Call of Duty' }, { exe: 'fortniteclient-win64-shipping.exe', name: 'Fortnite' }, { exe: 'valorant-win64-shipping.exe', name: 'VALORANT' }, { exe: 'cs2.exe', name: 'Counter-Strike 2' }, { exe: 'r5apex.exe', name: 'Apex Legends' }, { exe: 'dota2.exe', name: 'Dota 2' }]).slice(0, 8); }

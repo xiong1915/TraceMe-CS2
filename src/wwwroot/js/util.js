@@ -133,7 +133,7 @@ export function openDialog(html, { onMount, onSubmit } = {}) {
 }
 export const closeDialog = () => { const d = $('#dlg'); if (d.open) d.close(); };
 
-export function copyText(t) { navigator.clipboard?.writeText(t).then(() => toast('Copied ' + t), () => toast('Copy failed', 'warn')); }
+export function copyText(t) { navigator.clipboard?.writeText(t).then(() => toast('已复制 ' + t), () => toast('复制失败', 'warn')); }
 
 export function applyTheme() {
   const t = lsGet('theme', 'auto');

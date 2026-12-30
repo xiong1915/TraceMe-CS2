@@ -5,14 +5,14 @@ import { SOUNDS, playSound, unlockAudio } from './sound.js';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 export async function elevate() {
-  if (!confirm('TraceMe will restart with administrator rights. Windows will ask you to confirm (UAC).\n\nTracing resumes automatically afterwards.')) return;
+  if (!confirm('TraceMe 将以管理员权限重启，Windows 会弹出 UAC 确认框。\n\n重启后会自动恢复监测。')) return;
   try { await post('/system/elevate'); } catch (e) { toast(e.message, 'warn'); return; }
-  toast('Restarting as administrator…', 'info', 15000);
+  toast('正在以管理员权限重启…', 'info', 15000);
   for (let i = 0; i < 90; i++) {
     await sleep(1000);
-    try { const s = await get('/system'); if (s.elevated) { location.reload(); return; } } catch { /* server restarting */ }
+    try { const s = await get('/system'); if (s.elevated) { location.reload(); return; } } catch { /* restarting */ }
   }
-  toast('The elevated instance did not come back. Check the UAC prompt.', 'warn');
+  toast('未能检测到提权后的实例，请检查 UAC 提示。', 'warn');
 }
 
 const INTERVALS = [[200, '0.2 s'], [500, '0.5 s'], [1000, '1 s'], [2000, '2 s'], [2500, '2.5 s'], [5000, '5 s'], [10000, '10 s'], [30000, '30 s'], [60000, '1 min'], [300000, '5 min'], [600000, '10 min']];

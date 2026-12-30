@@ -25,13 +25,13 @@ export async function mountRemote(box) {
   }
 
   function draw() {
-    const intro = `<p class="mute" style="margin:0">Open TraceMe on your phone (or another computer) while it is on the same Wi-Fi / network as this PC. Traffic is plain HTTP and protected by an access token, so use it only on a network you trust, and never forward the port on your router.</p>`;
+    const intro = `<p class="mute" style="margin:0">在同一局域网（Wi-Fi）的手机或其他电脑上打开 TraceMe。通信为明文 HTTP 并使用访问令牌保护，请仅在可信网络启用。</p>`;
     if (!r.active) {
-      if (!r.managed) { box.innerHTML = `${intro}<div class="mute">The listen address was set by start-up options and cannot be changed here.</div>`; return; }
+      if (!r.managed) { box.innerHTML = `${intro}<div class="mute">当前监听地址由启动参数固定，无法在此修改。</div>`; return; }
       box.innerHTML = `${intro}
-        <div class="row"><button class="primary" type="button" id="rOn">Turn on remote access…</button>
-          <span class="mute">TraceMe restarts once${r.firewall.canManage ? ' and opens the Windows Firewall for private networks' : ''}.</span></div>
-        ${r.firewall.canManage ? '' : '<div class="mute">Not running as administrator: you will have to allow the connection in Windows Firewall yourself.</div>'}`;
+        <div class="row"><button class="primary" type="button" id="rOn">开启局域网访问…</button>
+          <span class="mute">开启后将重启 TraceMe${r.firewall.canManage ? ' 并添加专用网络防火墙放行规则' : ''}。</span></div>
+        ${r.firewall.canManage ? '' : '<div class="mute">当前非管理员权限，如需跨设备访问请自行放行防火墙端口。</div>'}`;
       $('#rOn', box).onclick = enable;
       return;
     }
