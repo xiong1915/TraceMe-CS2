@@ -49,9 +49,9 @@ public sealed class DesktopMainForm : Form
         Text = "TraceMe — CS2 完美平台网络监测";
         Icon = _appIcon;
         StartPosition = FormStartPosition.CenterScreen;
-        Size = new Size(1380, 860);
-        MinimumSize = new Size(960, 620);
-        BackColor = IsDarkMode() ? Color.FromArgb(14, 19, 26) : Color.FromArgb(244, 246, 249);
+        Size = new Size(1280, 820);
+        MinimumSize = new Size(960, 640);
+        BackColor = IsDarkMode() ? Color.FromArgb(17, 17, 19) : Color.FromArgb(245, 245, 247);
 
         _web = new WebView2
         {
@@ -63,7 +63,7 @@ public sealed class DesktopMainForm : Form
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleCenter,
             Visible = false,
-            ForeColor = IsDarkMode() ? Color.FromArgb(231, 235, 241) : Color.FromArgb(24, 32, 44),
+            ForeColor = IsDarkMode() ? Color.FromArgb(245, 245, 247) : Color.FromArgb(29, 29, 31),
             Font = new Font("Microsoft YaHei UI", 11f),
             Text = "正在初始化桌面界面…"
         };

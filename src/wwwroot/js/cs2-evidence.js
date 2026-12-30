@@ -4,28 +4,38 @@ import { $, esc, fmtTime, toast, openDialog } from './util.js';
 const fmtOpt = (v, s = '', d = 1) => v == null ? '不可用' : Number(v).toFixed(d) + s;
 
 export function mount(root) {
-  let dead = false, items = [];
+  let dead = false, items = [], filterMode = 'all';
 
   root.innerHTML = `
-    <div class="row pagehead" style="margin-bottom:10px">
-      <div class="grow"><h2>异常证据库</h2><div class="mute">集中检索自动捕获的异常事件与手动 F8 打点，包含异常前/中/后对比上下文、网关/参考节点、路由与原始日志。</div></div>
-      <button id="eRefresh">刷新</button>
+    <div class="page-head">
+      <div class="grow">
+        <h1 class="page-title">异常证据</h1>
+        <div class="page-sub">集中管理自动捕获的异常与 F8 手动打点，保存异常前后 50 秒上下文供客服或宽带报修使用。</div>
+      </div>
+      <button type="button" class="pill" id="eRefresh">刷新</button>
     </div>
-    <div class="panel" style="margin-bottom:12px"><div class="bd row">
-      <select id="eSev"><option value="">全部严重度</option><option value="critical">严重</option><option value="warn">警告</option><option value="info">提示</option></select>
-      <input id="eType" placeholder="异常类型 (如 延迟突增)" style="width:160px">
-      <input id="eIp" placeholder="服务器 IP" style="width:140px">
-      <input id="eMatch" placeholder="对局 ID" style="width:140px">
-      <label class="ck"><input type="checkbox" id="eManual"> 仅看手动打点</label>
-      <button class="primary sm" id="eQuery">检索</button>
-    </div></div>
+
+    <div class="apple-toolbar">
+      <div class="seg" id="evSeg">
+        <button type="button" data-f="all" class="on">全部</button>
+        <button type="button" data-f="critical">严重</button>
+        <button type="button" data-f="warn">警告</button>
+        <button type="button" data-f="manual">仅手动打点</button>
+      </div>
+      <input id="eType" placeholder="异常类型 (如 延迟突增)" style="width:170px;border-radius:999px">
+      <input id="eIp" placeholder="服务器 IP" style="width:140px;border-radius:999px">
+      <input id="eMatch" placeholder="对局 ID" style="width:130px;border-radius:999px">
+      <button type="button" class="primary sm pill" id="eQuery">检索</button>
+    </div>
+
     <div class="panel flush"><div id="evTbl"></div></div>`;
 
   async function load() {
     const q = new URLSearchParams();
-    const sev = $('#eSev', root).value, ty = $('#eType', root).value.trim(), ip = $('#eIp', root).value.trim(), mid = $('#eMatch', root).value.trim();
-    if (sev) q.set('severity', sev); if (ty) q.set('type', ty); if (ip) q.set('ip', ip); if (mid) q.set('matchId', mid);
-    if ($('#eManual', root).checked) q.set('manual', 'true');
+    if (filterMode === 'critical' || filterMode === 'warn') q.set('severity', filterMode);
+    if (filterMode === 'manual') q.set('manual', 'true');
+    const ty = $('#eType', root).value.trim(), ip = $('#eIp', root).value.trim(), mid = $('#eMatch', root).value.trim();
+    if (ty) q.set('type', ty); if (ip) q.set('ip', ip); if (mid) q.set('matchId', mid);
     try {
       items = await get('/cs2/anomalies' + (q.toString() ? '?' + q.toString() : ''));
       if (!dead) render();
@@ -35,11 +45,18 @@ export function mount(root) {
   function render() {
     const host = $('#evTbl', root);
     if (!items.length) {
-      host.innerHTML = '<div class="empty"><h2>暂无异常或打点证据</h2>按快捷键 F8 或等待异常检测自动捕获后显示在这里。</div>';
+      host.innerHTML = '<div class="empty"><h2>暂无异常或打点证据</h2>游戏内突然卡顿时按 <b>F8</b>，或等待自动异常检测捕获后显示在这里。</div>';
       return;
     }
     host.innerHTML = `<div style="overflow-x:auto"><table><thead><tr>
-      <th class="l">时间</th><th class="l">类型</th><th class="l">严重度</th><th class="l">服务器</th><th>持续</th><th class="l">摘要</th><th class="l">定位</th><th class="l">操作</th>
+      <th class="l">时间</th>
+      <th class="l">类型</th>
+      <th class="l">严重度</th>
+      <th class="l">服务器</th>
+      <th>持续</th>
+      <th class="l">摘要</th>
+      <th class="l">定位</th>
+      <th class="l">操作</th>
     </tr></thead><tbody>${items.map(a => `
       <tr data-id="${esc(a.id)}">
         <td class="l nowrap">${fmtTime(a.started, true)}</td>
@@ -50,9 +67,11 @@ export function mount(root) {
         <td class="l" style="white-space:normal;max-width:340px;font-size:12.5px">${esc(a.summary)}</td>
         <td class="l">${esc(a.diagnosis?.location || '—')}</td>
         <td class="l nowrap">
-          <button class="sm" data-act="view">证据对比</button>
-          <a href="/api/cs2/anomalies/${encodeURIComponent(a.id)}/evidence.zip"><button class="sm">导出ZIP</button></a>
-          <button class="sm danger" data-act="del">删除</button>
+          <div class="row" style="gap:6px;flex-wrap:nowrap">
+            <button type="button" class="sm" data-act="view">证据对比</button>
+            <a href="/api/cs2/anomalies/${encodeURIComponent(a.id)}/evidence.zip"><button type="button" class="sm">导出 ZIP</button></a>
+            <button type="button" class="sm danger" data-act="del">删除</button>
+          </div>
         </td>
       </tr>`).join('')}</tbody></table></div>`;
   }
@@ -61,10 +80,10 @@ export function mount(root) {
     try {
       const a = await get('/cs2/anomalies/' + encodeURIComponent(id));
       const row = (lbl, b, d, af, suf = '') => `<tr><td class="l">${lbl}</td><td>${fmtOpt(b, suf)}</td><td><b>${fmtOpt(d, suf)}</b></td><td>${fmtOpt(af, suf)}</td></tr>`;
-      const html = `<div class="hd"><h2>异常取证详情 — ${esc(a.type)} (${esc(a.id)})</h2></div>
-        <div class="bd" style="max-width:680px">
-          <div><b>摘要：</b>${esc(a.summary)}${a.userNote ? `（备注：${esc(a.userNote)}）` : ''}</div>
-          <div class="mute">来源：${esc(a.dataSource)} · 采样上下文 ${(a.contextSamples || []).length} 帧 · 日志 ${(a.rawLogLines || []).length} 行${a.pcapFile ? ` · PCAPNG：${esc(a.pcapFile)}` : ''}</div>
+      const html = `<div class="hd"><h2>异常取证详情 — ${esc(a.type)}</h2><span class="spacer"></span><span class="badge plain mono">${esc(a.id)}</span></div>
+        <div class="bd">
+          <div style="font-size:14px"><b>摘要：</b>${esc(a.summary)}${a.userNote ? `（备注：${esc(a.userNote)}）` : ''}</div>
+          <div class="mute" style="font-size:12.5px">来源：${esc(a.dataSource)} · 采样上下文 ${(a.contextSamples || []).length} 帧 · 日志 ${(a.rawLogLines || []).length} 行${a.pcapFile ? ` · PCAPNG：${esc(a.pcapFile)}` : ''}</div>
           <fieldset><legend>异常前 / 期间 / 恢复后对比</legend>
             <table><thead><tr><th class="l">指标</th><th>异常前</th><th>异常期间</th><th>恢复后</th></tr></thead><tbody>
               ${row('主动探测平均延迟', a.before?.avgRttMs, a.during?.avgRttMs, a.after?.avgRttMs, ' ms')}
@@ -78,16 +97,16 @@ export function mount(root) {
           </fieldset>
           ${a.diagnosis ? `<fieldset><legend>定位依据（可信度：${esc(a.diagnosis.confidenceLevel)} ${a.diagnosis.confidenceScore}/100）</legend>
             <div><b>${esc(a.diagnosis.location)}</b> — ${esc(a.diagnosis.summary)}</div>
-            <div class="mute" style="margin-top:4px">${esc((a.diagnosis.reasoning || []).join('；'))}</div>
-            ${a.diagnosis.unruledOut?.length ? `<div class="warn" style="margin-top:4px">未排除项：${esc(a.diagnosis.unruledOut.join('；'))}</div>` : ''}
+            <div class="mute" style="margin-top:4px;font-size:12.5px">${esc((a.diagnosis.reasoning || []).join('；'))}</div>
+            ${a.diagnosis.unruledOut?.length ? `<div class="warn" style="margin-top:4px;font-size:12.5px">未排除项：${esc(a.diagnosis.unruledOut.join('；'))}</div>` : ''}
           </fieldset>` : ''}
           <fieldset><legend>关联原始日志片段</legend>
             <pre class="cs2-pre">${esc((a.rawLogLines || []).join('\n') || '无关联日志（未启用 -condebug 或暂无输出）')}</pre>
           </fieldset>
         </div>
         <div class="ft">
-          <a href="/api/cs2/anomalies/${encodeURIComponent(a.id)}/evidence.zip"><button type="button" class="primary">打包导出 ZIP</button></a>
-          <button value="cancel">关闭</button>
+          <a href="/api/cs2/anomalies/${encodeURIComponent(a.id)}/evidence.zip"><button type="button" class="primary pill">打包导出 ZIP</button></a>
+          <button value="cancel" class="pill">关闭</button>
         </div>`;
       openDialog(html);
     } catch (e) { toast('读取证据失败：' + e.message, 'warn'); }
@@ -100,9 +119,16 @@ export function mount(root) {
     else if (act.dataset.act === 'del') {
       if (!confirm('确认删除该条异常证据？')) return;
       await del('/cs2/anomalies/' + encodeURIComponent(id));
-      toast('已删除'); load();
+      toast('已删除');
+      load();
     }
   });
+  $('#evSeg', root).onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    filterMode = b.dataset.f;
+    root.querySelectorAll('#evSeg button').forEach(x => x.classList.toggle('on', x === b));
+    load();
+  };
   $('#eQuery', root).onclick = load;
   $('#eRefresh', root).onclick = load;
   load();

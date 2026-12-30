@@ -7,22 +7,28 @@ export function mount(root) {
   let dead = false, servers = [], formula = '', mode = 'all';
 
   root.innerHTML = `
-    <div class="row pagehead" style="margin-bottom:10px">
-      <div class="grow"><h2>服务器历史质量统计</h2><div class="mute">按端点聚合长期网络表现，直连游戏服与 Steam SDR 中继严格分类统计。</div></div>
-      <div class="seg" id="sdrSeg">
-        <button data-m="all" class="on">全部</button>
-        <button data-m="direct">仅直连服</button>
-        <button data-m="sdr">仅 SDR 中继</button>
+    <div class="page-head">
+      <div class="grow">
+        <h1 class="page-title">服务器质量</h1>
+        <div class="page-sub">长期统计各服务器线路表现，直连游戏服与 Steam SDR 中继严格分类对比。</div>
       </div>
-      <label class="ck"><input type="checkbox" id="chkHigh"> 仅高频异常线路</label>
+      <div class="seg" id="sdrSeg">
+        <button type="button" data-m="all" class="on">全部</button>
+        <button type="button" data-m="direct">仅直连服</button>
+        <button type="button" data-m="sdr">仅 SDR 中继</button>
+      </div>
     </div>
-    <div class="banner" style="margin:0 0 12px"><span class="grow" id="formulaBox">评分公式加载中…</span></div>
-    <div class="panel" style="margin-bottom:12px"><div class="bd row">
-      <input id="sSubnet" placeholder="网段/IP 前缀 (如 162.254.)" style="width:190px">
-      <input id="sIsp" placeholder="运营商 (如 联通)" style="width:140px">
-      <input id="sAsn" placeholder="ASN (如 AS32590)" style="width:140px">
-      <button class="primary sm" id="sQuery">筛选</button>
-    </div></div>
+
+    <div class="apple-toolbar">
+      <input id="sSubnet" placeholder="网段/IP 前缀 (如 162.254.)" style="width:190px;border-radius:999px">
+      <input id="sIsp" placeholder="运营商 (如 联通)" style="width:140px;border-radius:999px">
+      <input id="sAsn" placeholder="ASN (如 AS32590)" style="width:140px;border-radius:999px">
+      <button type="button" class="primary sm pill" id="sQuery">筛选</button>
+      <span class="spacer"></span>
+      <label class="ios-switch"><input type="checkbox" id="chkHigh"><span class="track"></span><span>仅高频异常线路</span></label>
+    </div>
+
+    <div class="apple-note" style="margin-bottom:14px" id="formulaBox">评分公式加载中…</div>
     <div class="panel flush"><div id="srvTbl"></div></div>`;
 
   async function load() {
@@ -44,23 +50,37 @@ export function mount(root) {
     $('#formulaBox', root).innerHTML = `<b>公开评分公式：</b>${esc(formula)}`;
     const host = $('#srvTbl', root);
     if (!servers.length) {
-      host.innerHTML = '<div class="empty"><h2>暂无服务器聚合统计</h2>完成 CS2 对局记录后会自动生成质量排行。</div>';
+      host.innerHTML = '<div class="empty"><h2>暂无服务器聚合统计</h2>完成 CS2 对局记录后，会自动在此生成线路质量排行。</div>';
       return;
     }
     host.innerHTML = `<div style="overflow-x:auto"><table><thead><tr>
-      <th class="l">IP:端口 / 网段</th><th class="l">类型</th><th class="l">运营商 / ASN</th><th>对局数</th><th>累计时长</th>
-      <th>均值/P95/P99</th><th>探测丢包</th><th>游戏丢包</th><th>抖动</th><th>异常/小时</th><th>掉线</th><th class="l">评分 / 评级</th><th class="l">最近对局</th>
+      <th class="l">IP:端口 / 网段</th>
+      <th class="l">类型</th>
+      <th class="l">运营商 / ASN</th>
+      <th>对局数</th>
+      <th>累计时长</th>
+      <th>均值 / P95 / P99</th>
+      <th>探测丢包</th>
+      <th>游戏丢包</th>
+      <th>抖动</th>
+      <th>异常/小时</th>
+      <th>掉线</th>
+      <th class="l">评分 / 评级</th>
+      <th class="l">最近对局</th>
     </tr></thead><tbody>${servers.map(s => `
       <tr>
-        <td class="l mono"><b>${esc(s.ip)}:${s.port}</b><div class="mute" style="font-size:11px">${esc(s.subnet24)}</div></td>
+        <td class="l mono"><b>${esc(s.ip)}:${s.port}</b><div class="mute" style="font-size:11.5px">${esc(s.subnet24)}</div></td>
         <td class="l">${s.isSdr ? '<span class="cs2-tag-sdr">SDR 中继</span>' : '<span class="cs2-tag-direct">直连</span>'}</td>
         <td class="l mute" style="font-size:12px">${esc(s.isp || '未知')}<div>${esc(s.asn || '—')}</div></td>
         <td>${s.matchCount}${s.smallSample ? ' <span class="badge warn" title="样本数少于 3 场，仅供参考">小样本</span>' : ''}</td>
         <td>${fmtDuration(s.totalDurationMs)}</td>
         <td class="nowrap">${fmtOpt(s.avgRttMs)} / ${fmtOpt(s.p95RttMs)} / ${fmtOpt(s.p99RttMs)}</td>
-        <td>${fmtOpt(s.avgProbeLossPct, '%')}</td><td>${fmtOpt(s.avgGameLossPct, '%')}</td><td>${fmtOpt(s.avgJitterMs, ' ms')}</td>
-        <td>${s.anomalyPerHour}</td><td>${s.totalDisconnects}</td>
-        <td class="l"><b>${s.score > 0 ? s.score.toFixed(1) : '—'}</b> <span class="badge ${s.grade === '优' ? 'good' : s.grade === '良' ? 'good' : s.grade === '中' ? 'warn' : s.grade === '差' ? 'bad' : 'plain'}">${esc(s.grade)}</span></td>
+        <td>${fmtOpt(s.avgProbeLossPct, '%')}</td>
+        <td>${fmtOpt(s.avgGameLossPct, '%')}</td>
+        <td>${fmtOpt(s.avgJitterMs, ' ms')}</td>
+        <td>${s.anomalyPerHour}</td>
+        <td>${s.totalDisconnects}</td>
+        <td class="l"><b>${s.score > 0 ? s.score.toFixed(1) : '—'}</b> <span class="badge ${s.grade === '优' || s.grade === '良' ? 'good' : s.grade === '中' ? 'warn' : s.grade === '差' ? 'bad' : 'plain'}">${esc(s.grade)}</span></td>
         <td class="l mute nowrap">${fmtTime(s.lastMatchAt, true)}</td>
       </tr>`).join('')}</tbody></table></div>`;
   }
